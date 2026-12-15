@@ -1,72 +1,122 @@
 # DevSpace
 
-A fan-made workspace for open models: **Chat**, **Cowork** and **Code** in one app, styled after Claude's apps in NVIDIA black and green (with a white theme).
-Not an official NVIDIA product. Built by Aditya Maity, a first-year student. The app name lives in `lib/config.ts`.
+An AI workspace with three modes (Chat, Cowork and Code) that runs NVIDIA, Gemini, your own cloud models and local models.
 
-## Run it
+> **Unofficial fan-made project by Aditya Maity.** It is not affiliated with or endorsed by NVIDIA or Google.
+
+---
+
+## What's inside
+
+### Chat
+- Streaming replies with markdown, plus artifacts (HTML, React, SVG, code) with a live, sandboxed preview and export.
+- Projects with their own instructions and knowledge files.
+- Memory you can edit, web search, file and image attachments, and voice dictation.
+- Incognito chats, starred chats and searchable history.
+
+### Cowork
+- Give it a goal. The engine plans the steps, runs them with real tools, checks each result, retries or re-plans when something fails, and verifies the final deliverables.
+- You can pause, resume, cancel or duplicate a task. Tasks survive a page reload.
+- Risky actions always ask for your approval first.
+
+### Code
+- A coding agent that inspects, edits, runs, tests and fixes code in a loop.
+- You review its changes as diffs. Checkpoints let you rewind its work without losing your own edits.
+- Permission modes: ask, plan or auto.
+- A full IDE view:
+  - **Editing:** tabs, split editors, breadcrumbs, find and replace, Quick Open, a command palette, and keyboard shortcuts you can change.
+  - **Files:** an explorer that can open several folders at once and lists recent projects.
+  - **Development tools:** a real terminal, Git, language servers, debugging, tasks and tests, and a merge editor.
+  - **AI help:** inline suggestions, plus Fix, Improve and Optimize actions.
+
+### Models
+- **NVIDIA:** every chat model in NVIDIA's catalog runs on the server's key, so users don't enter one.
+- **Gemini:** the free default runs on the server's key. Users can add their own key to use their own quota.
+- **Your own models:** any OpenAI-compatible service, either in the cloud (OpenRouter, Groq, Together AI, Mistral, DeepSeek, OpenAI) or on your computer (LM Studio, llama.cpp, vLLM). Their models appear in every model menu.
+- **Ollama:** local models on your computer.
+- **Live availability:** models that answer a health check are shown in **bold**. Ones that can't run right now are dimmed, with the reason.
+- **Auto routing:** a light model handles quick jobs and the strongest one handles planning. If a model is rate-limited or fails, another one takes over.
+
+---
+
+## Quick start
+
+1. Install the dependencies:
+   ```bash
+   npm install
+   ```
+2. Create `.env.local` with your server keys:
+   ```bash
+   GEMINI_API_KEY=        # free from aistudio.google.com
+   NVIDIA_API_KEY=        # free from build.nvidia.com
+   TAVILY_API_KEY=        # optional: better web search
+   NVIDIA_BASE_URL=       # optional: a self-hosted NVIDIA server instead of NVIDIA's hosted API
+   ```
+3. Start the app, then open http://localhost:3000:
+   ```bash
+   npm run dev
+   ```
+
+### Local service (needed for real files, the terminal, Git, and browser or desktop control)
+1. Start it in a second terminal:
+   ```bash
+   npm run local
+   ```
+2. Paste the access token it prints into **Settings › This computer**.
+3. If the app runs on a port other than 3000, allow that address when starting the service:
+   ```bash
+   npm run local -- --origin http://localhost:3001
+   ```
+
+### Local models with Ollama
 ```bash
-npm install
-cp .env.example .env.local   # add GEMINI_API_KEY
-npm run dev                  # http://localhost:3000
+OLLAMA_ORIGINS=* ollama serve
 ```
 
-### Real folders on your computer (optional)
-Code can open a real project folder through the DevSpace local service, a small separate Node process (no extra dependencies; Node 22.18+ or 23.6+):
-```bash
-npm run local                # prints an access token; paste it into Settings › This computer
-```
-Then use **Open folder** in Code. The service listens on 127.0.0.1 only, accepts only the app's origin (`--origin https://your-host` to add one) and needs the token. It only touches folders you approve (never your home folder, system folders or credential folders), refuses paths that leave the folder (including through symlinks), refuses credential files (`.env`, keys) to the agent, saves without overwriting edits made elsewhere, keeps each file's encoding, moves deletes to a trash you can undo from, and logs every change to `~/.devspace/logs/audit.log`. It also runs a real terminal in that folder: several sessions, streamed output, exit codes, Ctrl+C and kill, command history and per-folder environment variables (values stay in the service; the agent's view of output has them redacted). Interactive programs get a PTY through `local/pty_relay.py` (Python standard library, run isolated) when `python3` is available; otherwise they run over plain pipes, and prompts still work line by line. Each folder has a permission profile, stored and enforced by the service: **Ask** (approve every change and command), **Balanced** (edits, builds and tests run; deletes, installs and network use ask), **Autonomous** (works on its own inside the folder, with a checkpoint before risky work) and **Sandboxed** (a disposable copy you apply or discard; confined by macOS sandbox-exec where available). In every profile the agent is refused administrator rights and credentials, and anything reaching outside the folder (publishing, deploying, system settings, paths outside it) asks. Approvals are issued by the service and are single-use for the exact operation. Agent commands get no input, `CI=1`, CPU and file-size limits and a time limit (2 minutes by default, 10 at most); everything is in the activity log. For real folders, Source Control uses your actual Git (status, stage/unstage, commit, branches, diffs, merge conflicts; discards are recoverable), DevSpace checkpoints snapshot the folder before every agent request (stored as Git objects under `refs/devspace/checkpoints`, never on your branch), and Run starts the project's dev server (`npm/pnpm/yarn/bun run dev`, or `python3 -m http.server` for plain HTML) with a live preview of the address it prints.
+---
 
-## What is in it
-- **Chat** (`/chat`, `/projects`, `/artifacts`): streaming replies, markdown, artifacts (HTML, React, SVG, markdown, code) with live preview and export, projects with instructions and knowledge files, memory, web search, file and image attachments, voice dictation, incognito, starred and searchable history, model and power-level picker.
-- **Cowork** (`/cowork`): give a goal; a provider-independent engine (`lib/engine/`) plans steps with dependencies, runs them with real tools, checks each result, retries or re-plans on failure, verifies the deliverables, then reports. Pause, resume, cancel and duplicate; tasks are saved and survive a reload (marked interrupted, resumed from the last finished step). Autonomous or check-in mode; risky actions always ask. Tools today: web search (snippets only). File, page and terminal tools need the local desktop runtime, which does not exist yet.
-- **Code** (`/code`): a coding agent (`lib/code/engine.ts`) that inspects, edits, runs, tests and fixes in a loop with structured tool executions (ID, input, status, result) and checks its own changes in auto mode (JSON, links, syntax, tests); permission modes (ask, plan, auto), diffs you accept or reject, a task list, Continue after an interrupted reply, checkpoints with rewind, `/` commands, `@file` mentions, `DEV.md` project instructions, and a full IDE view laid out like a desktop code editor (activity bar, explorer with open editors, tabs, panel, status bar, the agent on the right): multiple tabs with unsaved markers, Save / Save All / optional Auto Save, find and replace, go to line, quick open (Cmd/Ctrl+P), a command palette (Cmd/Ctrl+Shift+P), search across files, instant syntax-error diagnostics and completions, AI help (inline suggestions as ghost text, Tab to accept; Fix with AI on errors; Improve, Optimize, Simplify and Add comments shown as a diff you accept; a local keyword autocorrect that needs no model; editor help uses the fastest connected model and never sends credential files), formatting (built in for JSON; Prettier, ruff or black when the project has them), rename/delete kept in sync with open tabs, and a conflict banner whenever a file changes on disk (agent or another program) while you have unsaved edits. Nothing overwrites anything silently.
-- **Settings**: account and avatar, dark or white theme, editable memory, connections (NVIDIA status, your own Gemini key, any number of your own OpenAI-compatible connections), local Ollama models.
+## Architecture
 
-## Models
-- **Gemini 3.5 Flash Lite**: free default through `app/api/chat/route.ts`, so the key stays on the server.
-- **NVIDIA** (Nemotron and the other chat models NVIDIA's catalog hosts): run on the server's `NVIDIA_API_KEY`. Users enter no key. Catalog models that can't chat (embeddings, safety, speech, and specialists found in testing such as qubit calibration) are left out.
-- **Availability**: `GET /api/models/health` asks each server model for a one-token reply (cached 30 minutes; `lib/nvidia.ts`). The model menu shows models that answered in bold, and dims ones that can't run right now with the reason (paused by the provider, not offered to the key, overloaded, no answer in 25 s). Your own connections and Ollama are checked from the browser. Real requests update the state, and Auto routing skips models known to be down.
-- **Your own models** (Settings › Connections): any number of OpenAI-compatible services, cloud (OpenRouter, Groq, Together AI, Mistral, DeepSeek, OpenAI) or on this computer (LM Studio, llama.cpp, vLLM). "Find models" lists what each offers; the ones you tick join every model menu, labelled with their connection. Called straight from the browser, so keys stay there and the service must allow browser requests (CORS).
-- **Ollama**: called straight from the browser. Start it with `OLLAMA_ORIGINS=* ollama serve`.
-- Model IDs change often: check `lib/models.ts` against build.nvidia.com and ai.google.dev.
-- Power level (Low to Max) is applied through the system prompt, so it behaves the same on every provider.
-- **Routing** (`lib/routing.ts`, Settings › Models): each mode can use its own model or **Auto** (a light model for quick jobs, the strongest connected one for planning and High/Max power); planning and light jobs (summaries, compression, editor help) can have their own models; rate limits and provider outages fall back to another connected model before any text arrives.
-- **Capabilities** are kept apart from names: a context limit is only shown when the provider reports it (Gemini's model info, Ollama's `num_ctx`, a custom endpoint's model list) or you enter it; otherwise it stays unknown and prompts are kept under about 24,000 tokens.
-- **Token usage** is only what providers report in the stream (`stream_options.include_usage`); requests without counts are shown as not reported, never estimated.
-- **Long Code and Cowork tasks** are summarized by the light model when they outgrow the model's budget (the stored conversation is kept whole), and retried once with a shorter context if the provider still refuses.
-- **Keys** configured in Settings and common key formats are removed from what is sent to models, saved in history, and returned by tools.
+| Layer | Where it lives |
+|---|---|
+| Web app | Next.js 16, React 19, TypeScript, Tailwind |
+| Streaming (one path for every model) | `lib/stream.ts` |
+| Routing, budgets and fallback | `lib/router.ts`, `lib/routing.ts` |
+| Model catalog and health checks | `lib/nvidia.ts`, `app/api/models/` |
+| Your connections | `lib/connections.ts`, `lib/availability.ts` |
+| Cowork engine (no React or provider code) | `lib/engine/` |
+| Code engine and IDE | `lib/code/`, `components/code/ide/` |
+| Tools | `lib/tools/catalog.ts`, `lib/tools/registry.ts` |
+| Local service (files, terminal, Git, browser) | `local/` |
+| Storage | IndexedDB and localStorage, kept separately for each user |
 
-## How it works
-- **Specialists** (`lib/engine/agents.ts`, optional, off by default): with the Specialists switch on, Cowork's planner may hand steps of larger plans (3+ steps) to a researcher, coder, reviewer, tester or writer. The main agent still plans, owns the task and runs the final check. A specialist sees only the goal, its step and the results of the steps it depends on, and only its role's tools. Steps that need the one browser window never run together, a file another running step is writing can't be overwritten, a reviewer must give a pass/fail verdict and a fail sends the work back (at most twice), each specialist can be stopped on its own, parallelism follows the device's memory (one at a time with a local model), and usage is counted per agent from the provider's reports.
-- **Browser and desktop control** (`local/browser.ts`, `local/desktop.ts`, `local/computer.ts`, `lib/webread.ts`): three separate capabilities. *Web research*: `web_read` reads public pages on the server (private addresses refused on every redirect, robots.txt respected, no sign-in). *Browser automation*: the local service drives your installed Chrome/Edge/Brave/Chromium over the DevTools Protocol in a visible window with its own empty profile; navigations are screened against your allowed/blocked sites, elements are addressed by stable numbers, password fields are never read or typed into, downloads are refused, and clicks that submit, send, pay or delete wait for your approval. *Desktop control*: approved macOS apps through the accessibility API (System Events), never system settings, terminals, Finder or password apps; every press or typed value needs your approval. Settings › This computer holds the rules, a Stop button and the activity log.
-- **Code sessions and checkpoints** (`lib/code/history.ts`): before each prompt a browser session saves a checkpoint that stores each distinct file version once (at most 30 checkpoints / 25 MB of text; older full-copy checkpoints are converted on load). A journal records prompts, the agent's writes, your edits, rewinds and interruptions (`/history`). Rewind puts back only files that still hold what the agent wrote; files you changed yourself keep your version. "Changes" on a prompt compares then and now, file by file, with who changed each. Results are saved as each action finishes, and a run cut off by a closed page is detected by its heartbeat and continues without repeating anything. Real folders use Git checkpoints and the service's conflict-checked undo instead of copies.
-- **Project intelligence** (`lib/code/project.ts`): before each Code turn DevSpace detects the framework, package manager, entry points, code style and tooling from the manifest and a few samples, reads the instruction file (`DEV.md`, then `AGENTS.md`, then `CLAUDE.md`, with `@file` lines inlined), checks Git, and picks the files likely relevant to the request (marked as not yet read). The agent is told which files it has actually read. `/instructions` adds your own rules and `/exclude` keeps paths away from the agent's file tools. The loop reports progress, runs the project's type check and lint after code changes (real folders, when the profile allows), refuses to accept "tests pass" without a real run, and ends with its own review of the net changes.
-- **Tools** (`lib/tools/`): one catalog of definitions (JSON Schema input and output, risk, timeout, requirements) kept apart from executors (`lib/code/tools.ts`, `lib/tools/cowork.ts`, `lib/tools/chat.ts`). The registry checks grants, validates input and output, enforces time limits and cancellation, returns structured errors and logs every run (Settings › Tools). Chat gets research only; Cowork research, documents and the files of a folder you attach; Code files, terminal, Git, project inspection and tests. Browser tools are defined but not built, so they are never offered.
-- **One streaming path** for all models (`lib/stream.ts`, OpenAI-compatible).
-- **Agent protocol, not native tool calling**: open models are unreliable at tool calls, so the Code agent writes whole files in `<file path>` blocks, plus `<run>`, `<todos>`, `<delete>` and `<tool_call name>{json}</tool_call>` for read_file, search, edit_file and run_tests; results come back only from DevSpace in `<tool_result>` blocks; Cowork uses `<plan>`/`<step>`, `<tool_call name>{json}</tool_call>`, `<step_result>` and `<deliverable>`; Chat uses `<artifact>`. Parsers are in `lib/agent.ts`, `lib/cowork.ts`, `lib/artifacts.ts` and tolerate half-streamed text.
-- **Browser shell** (`lib/shell.ts`): ls, cat, grep, find, tree, echo, redirects, git, and `node file.js` in a sandboxed iframe. There is no real npm or Python in the browser.
-- **Safety**: previews and artifacts run in sandboxed iframes without `allow-same-origin`, so generated code cannot read your session, memory or keys. The API route only talks to fixed hosts.
+## Security
+- Server keys never leave the server, and the server's account details are removed from error messages before they reach the browser.
+- Your own keys stay in your browser and are only sent to the service they belong to.
+- Keys are removed from anything sent to a model.
+- Code written by a model never runs inside the app: previews run in sandboxed frames.
+- Disk and process access happens only through the local service. It only works in folders you approved, checks paths and links, refuses access to credential files, moves deleted files to a trash, keeps an audit log, and asks for a one-time approval before risky actions.
+- The browser the agent controls uses its own empty profile, never yours.
 
-## What is mock right now
-- **Auth** (`lib/auth.ts`): email, Google and GitHub buttons create a local demo session, per browser. Replace the function bodies with Supabase Auth later; the signatures stay the same.
-- **Data** (chats, projects, artifacts, memory): localStorage, namespaced per account (`lib/store.ts`). Code sessions (files, history, checkpoints) and Cowork tasks are in IndexedDB (`lib/idb.ts`, `lib/workspace.ts`); older localStorage sessions and tasks move there automatically. Run `npm test` for the memory and engine tests. Swap the helpers for a database later.
-- **Shared Gemini key** has no per-user cap yet (TODO in `app/api/chat/route.ts`; needs a database).
-- Chat reads text files and images. PDFs and Office files are not supported yet.
+## Scripts
+| Command | What it does |
+|---|---|
+| `npm run dev` | Starts the development server |
+| `npm run build` | Builds for production |
+| `npm run local` | Starts the local service |
+| `npm test` | Runs the tests (uses Node's built-in test runner) |
+| `npm run lint` | Runs the linter |
 
-## Layout
-```
-app/page.tsx, login, signup     landing and auth
-app/(app)/(chat)                chat, projects, artifacts (shared sidebar)
-app/(app)/cowork, code          the other two modes
-app/api/chat, search            server routes (Gemini and NVIDIA proxy, web search)
-components/AppShell.tsx         sidebar, mode tabs, profile menu, settings host
-components/chat, cowork, code   the three modes
-lib/                            store, auth, models, settings, stream, agent, shell, git, workspace, ...
-lib/code, lib/engine            the Code and Cowork agent engines
-local/                          the local service (npm run local); lib/local is its browser client
-```
+## Docs
+- `docs/IDE_PLAN.md` — the IDE roadmap and checklist
+- `docs/ENGINEERING_REPORT.md` — test results, known limitations and risks
+- `docs/MODEL_REPORT.md` — which models work and how well
 
-## Next
-MCP tools, hooks, subagents, GitHub / Vercel / Supabase connections, real accounts with sync.
-# DevSpace
+## Known limitations
+- Accounts exist only in your browser for now. Sign-in on a server and sync are planned (Supabase).
+- Your own model connections are called from the browser, so the service must allow requests from web pages (CORS).
+- Cowork tasks run inside the browser tab, so they stop when you close it.
+- A native desktop app (Tauri) is planned.
+
+## License and credits
+This is a fan project for learning and personal use. NVIDIA, Nemotron and Gemini are trademarks of their respective owners.
