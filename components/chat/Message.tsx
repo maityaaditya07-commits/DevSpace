@@ -1,0 +1,155 @@
+"use client";
+import { memo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import { linkComponent, MD_PLUGINS } from "@/lib/markdown";
+import { Icon } from "@/components/Icons";
+import { Mark } from "@/components/Logo";
+import type { User } from "@/lib/auth";
+import { parseArtifacts, type Segment } from "@/lib/artifacts";
+import type { ChatMsg } from "@/lib/stream";
+
+export function CodeBlock({ children }: { children?: React.ReactNode }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    await navigator.clipboard.writeText(ref.current?.innerText ?? "");
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-line bg-code font-sans">
+      <button onClick={copy} className="absolute right-2 top-2 rounded px-2 py-1 text-xs text-muted transition-colors hover:text-fg">
+        {copied ? "Copied" : "Copy"}
+      </button>
+      <pre ref={ref} className="overflow-x-auto p-4 pr-16 font-mono text-sm leading-6">
+        {children}
+      </pre>
+    </div>
+  );
+}
+
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return (
+    <div className="md md-serif">
+      <ReactMarkdown remarkPlugins={PLUGINS} components={MD_COMPONENTS}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+});
+const MD_COMPONENTS = { pre: ({ children }: { children?: React.ReactNode }) => <CodeBlock>{children}</CodeBlock>, a: linkComponent };
+
+const PLUGINS = MD_PLUGINS;
+
+type ArtifactSegment = Extract<Segment, { kind: "artifact" }>;
+
+type Props = {
+  msg: ChatMsg;
+  user: User;
+  streaming?: boolean;
+  onRetry?: () => void;
+  onOpenArtifact?: (key: string) => void;
+  onSettings?: () => void;
+};
+
+function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: Props) {
+  const [copied, setCopied] = useState(false);
+  const [vote, setVote] = useState<"up" | "down" | null>(null);
+
+  if (msg.role === "user") {
+    return (
+      <div className="rise-fast flex justify-end" aria-label={`${user.name || "You"} said`}>
+        <div className="flex min-w-0 max-w-[85%] flex-col items-end gap-2">
+          {msg.attachments && (
+            <ul className="flex flex-wrap justify-end gap-2">
+              {msg.attachments.map((a, i) => (
+                <li key={i} className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1 text-sm">
+                  <Icon name={a.kind === "image" ? "eye" : "file"} className="size-4 text-faint" />
+                  <span className="max-w-[12rem] truncate">{a.name}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {msg.content && <div className="whitespace-pre-wrap break-words rounded-2xl bg-surface-2 px-4 py-2.5 text-[16px] leading-7">{msg.content}</div>}
+          {msg.redacted ? <p className="text-xs text-faint">{msg.redacted} secret{msg.redacted === 1 ? "" : "s"} removed before sending and saving.</p> : null}
+        </div>
+      </div>
+    );
+  }
+
+  const segments = parseArtifacts(msg.content);
+  const plain = segments.filter((s) => s.kind === "text").map((s) => (s as { text: string }).text).join("\n").trim();
+
+  async function copy() {
+    await navigator.clipboard.writeText(plain || msg.content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  const action = "grid size-8 place-items-center rounded-lg text-faint transition-colors hover:bg-surface hover:text-fg";
+
+  return (
+    <div className="rise-fast space-y-4">
+      {msg.sources && msg.sources.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <Icon name="globe" className="size-4" /> Searched the web
+          {msg.sources.map((s, i) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="max-w-[14rem] truncate rounded-full border border-line px-2.5 py-0.5 transition-colors hover:border-nv hover:text-fg">
+              {i + 1} · {s.title}
+            </a>
+          ))}
+        </div>
+      )}
+
+      {streaming && !msg.content && <p className="shimmer font-serif text-lg">Thinking…</p>}
+      {msg.failed ? (
+        <div className="space-y-2">
+          <p role="alert" className="text-red-500">{msg.content}</p>
+          {onSettings && /Settings/.test(msg.content) && (
+            <button onClick={onSettings} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-nv">Open Settings</button>
+          )}
+        </div>
+      ) : (
+        segments.map((s, i) =>
+          s.kind === "text" ? (
+            s.text.trim() && <Markdown key={i} text={s.text} />
+          ) : (
+            <button
+              key={i}
+              onClick={() => onOpenArtifact?.(s.key)}
+              className="flex w-full items-center gap-4 rounded-2xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-nv"
+            >
+              <span className="grid size-10 place-items-center rounded-lg bg-surface-2"><Icon name={(s as ArtifactSegment).type === "code" ? "code" : "layers"} className="size-5" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{s.title}</span>
+                <span className="block text-sm text-faint">{s.done ? `${s.type} · Click to open` : "Writing…"}</span>
+              </span>
+            </button>
+          ),
+        )
+      )}
+
+      {streaming ? (
+        msg.content && <Mark height={22} className="breathe" />
+      ) : (
+        <div className="flex items-center gap-0.5">
+          <button onClick={copy} aria-label="Copy reply" title="Copy" className={action}><Icon name={copied ? "check" : "copy"} className="size-[17px]" /></button>
+          <button onClick={() => setVote(vote === "up" ? null : "up")} aria-pressed={vote === "up"} aria-label="Good reply" className={`${action} ${vote === "up" ? "!text-nv-text" : ""}`}><Icon name="thumbUp" className="size-[17px]" /></button>
+          <button onClick={() => setVote(vote === "down" ? null : "down")} aria-pressed={vote === "down"} aria-label="Bad reply" className={`${action} ${vote === "down" ? "!text-fg" : ""}`}><Icon name="thumbDown" className="size-[17px]" /></button>
+          {onRetry && <button onClick={onRetry} aria-label="Retry" title="Retry" className={action}><Icon name="retry" className="size-[17px]" /></button>}
+          {(msg.usage || msg.model) && (
+            <span className="ml-2 text-xs text-faint" title="As reported by the provider">
+              {msg.model ? `Answered by ${msg.model}` : msg.usage?.model}
+              {msg.usage && (msg.usage.input !== null || msg.usage.output !== null) ? ` · ${(msg.usage.input ?? 0).toLocaleString()} in · ${(msg.usage.output ?? 0).toLocaleString()} out tokens` : ""}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Finished messages never re-render while the latest one streams.
+export default memo(Message);

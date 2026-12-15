@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+/* Semantic tokens: every component uses these, so the light theme is just a second set of values. */
+:root {
+  /* Graded near-black: surfaces step up evenly, so panels separate without hard edges. */
+  --bg: #0a0a0a;
+  --side: #0d0d0d;
+  --surface: #161616;
+  --surface-2: #212121;
+  --line: #292929;
+  --fg: #ededed;
+  --muted: #a6a6a6;
+  --faint: #7a7a7a;
+  --nv: #76b900;
+  --nv-hover: #8ad400;
+  --nv-text: #76b900;
+  --code-bg: #0f0f0f;
+  --glow: rgba(118, 185, 0, 0.16);
+  --diff-add-bg: rgba(34, 120, 40, 0.3);
+  --diff-add: #86efac;
+  --diff-del-bg: rgba(160, 40, 40, 0.3);
+  --diff-del: #fca5a5;
+  --syn-kw: #76b900;
+  --syn-str: #e7c07a;
+  --syn-num: #d19a66;
+  --syn-fn: #7cc4ff;
+  --syn-type: #c5a5ff;
+  --syn-attr: #9ccfd8;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #fff;
+  --side: #f8f8f7;
+  --surface: #f4f4f3;
+  --surface-2: #eaeae8;
+  --line: #e4e4e2;
+  --fg: #171717;
+  --muted: #525252;
+  --faint: #737373;
+  --nv-text: #3d6200;
+  --code-bg: #f6f6f6;
+  --glow: rgba(118, 185, 0, 0.2);
+  --diff-add-bg: #dcfce7;
+  --diff-add: #166534;
+  --diff-del-bg: #fee2e2;
+  --diff-del: #991b1b;
+  --syn-kw: #3d6200;
+  --syn-str: #8a5a00;
+  --syn-num: #9a4a00;
+  --syn-fn: #0b5cad;
+  --syn-type: #6b3fa0;
+  --syn-attr: #0f6a7a;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-nv-text: var(--nv-text);
+  --color-code: var(--code-bg);
+  --color-nv: var(--nv);
+  --color-nv-hover: var(--nv-hover);
+  --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Newsreader", ui-serif, Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html {
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+body {
+  font-family: var(--font-sans);
+}
+button, a { -webkit-tap-highlight-color: transparent; }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-2) transparent;
+}
+::selection {
+  background: var(--color-nv);
+  color: #000;
+}
+/* Base layer so utilities such as outline-none can override it (e.g. inside rounded composers). */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-nv);
+    outline-offset: 2px;
+  }
+}
+
+/* ---- Motion: one entrance language and one easing curve, disabled for reduced-motion users ---- */
+:root {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1); /* fast start, soft landing */
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes blur-in { from { opacity: 0; filter: blur(6px); transform: translateY(6px); } to { opacity: 1; filter: none; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: scale(0.82); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes popover { from { opacity: 0; transform: translateY(6px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes panel { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes breathe { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(1.07); opacity: 1; } }
+@keyframes caret { 50% { opacity: 0; } }
+@keyframes glow { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+
+.rise { animation: rise 0.5s var(--ease) both; animation-delay: var(--d, 0ms); }
+.rise-fast { animation: rise 0.26s var(--ease) both; }
+.blur-in { animation: blur-in 0.6s var(--ease) both; animation-delay: var(--d, 0ms); }
+.pop { animation: pop 0.55s var(--ease-spring) both; animation-delay: var(--d, 0ms); }
+.fade-in { animation: fade 0.3s var(--ease) both; }
+.popover { animation: popover 0.16s var(--ease) both; transform-origin: bottom; }
+.panel-in { animation: panel 0.3s var(--ease) both; }
+/* The IDE opening over the agent view. */
+@keyframes ide-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
+.ide-in { animation: ide-in 0.3s var(--ease) both; transform-origin: 50% 0; }
+/* The composer's slide from center to bottom (the space under it closes). */
+.slide-space { transition: flex-grow 0.45s var(--ease); }
+.breathe { animation: breathe 3.2s ease-in-out infinite; }
+.glow { animation: glow 5s ease-in-out infinite; }
+.caret { animation: caret 1s steps(1) infinite; }
+.shimmer {
+  background: linear-gradient(90deg, var(--faint) 30%, var(--fg) 50%, var(--faint) 70%) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.2s linear infinite;
+}
+.reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.6s var(--ease), transform 0.6s var(--ease); transition-delay: var(--d, 0ms); }
+.reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  .rise, .rise-fast, .blur-in, .pop, .fade-in, .popover, .panel-in, .ide-in, .breathe, .glow, .caret, .shimmer { animation: none; }
+  .shimmer { color: var(--muted); background: none; }
+  .reveal { opacity: 1; transform: none; }
+}
+
+/* ---- Markdown inside assistant messages (serif prose, like a book page) ---- */
+.md-serif { font-family: var(--font-serif); font-size: 1.0625rem; line-height: 1.75; }
+.md > * + * { margin-top: 1rem; }
+.md h1, .md h2, .md h3 { font-weight: 600; line-height: 1.3; }
+.md h1 { font-size: 1.5rem; }
+.md h2 { font-size: 1.25rem; }
+.md h3 { font-size: 1.1rem; }
+.md ul { list-style: disc; padding-left: 1.5rem; }
+.md ol { list-style: decimal; padding-left: 1.5rem; }
+.md li + li { margin-top: 0.25rem; }
+.md a { color: var(--nv-text); text-decoration: underline; text-underline-offset: 3px; }
+.md blockquote { border-left: 2px solid var(--line); padding-left: 1rem; color: var(--muted); }
+.md :not(pre) > code { background: var(--surface); border-radius: 0.25rem; padding: 0.1rem 0.35rem; font-size: 0.9em; font-family: var(--font-mono); }
+.md pre code { font-family: var(--font-mono); }
+.md table { display: block; overflow-x: auto; border-collapse: collapse; }
+.md th, .md td { border: 1px solid var(--line); padding: 0.4rem 0.75rem; }
+.md hr { border-color: var(--line); }
+
+.diff-add { background: var(--diff-add-bg); color: var(--diff-add); }
+.diff-del { background: var(--diff-del-bg); color: var(--diff-del); }
