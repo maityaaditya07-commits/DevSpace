@@ -38,6 +38,25 @@ export class UsageLimitError extends Error {}
 export class ContextLimitError extends Error {}
 /** The provider failed (5xx) or was unreachable: worth retrying, or trying another model. */
 export class ProviderError extends Error {}
+/** The connection to DevSpace's server failed or dropped (not a refusal): worth retrying, then another model. */
+export class NetworkError extends ConnectionError {}
+
+/** How many times a request is sent again after the connection fails before any text arrived. */
+export const NETWORK_RETRIES = 2;
+
+/** Waits before a retry: for the browser to come back online (up to 20 s), then a short, growing pause. */
+async function waitToRetry(attempt: number, signal?: AbortSignal) {
+  const sleep = (ms: number) => new Promise<void>((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => { clearTimeout(t); reject(new DOMException("Aborted", "AbortError")); }, { once: true });
+  });
+  if (typeof navigator !== "undefined" && navigator.onLine === false && typeof window !== "undefined") {
+    await Promise.race([new Promise<void>((resolve) => window.addEventListener("online", () => resolve(), { once: true })), sleep(20_000)]);
+  }
+  await sleep(700 * (attempt + 1) + Math.floor(Math.random() * 300));
+}
+
+const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
 
 /** Token counts as the provider reported them. null where it did not say. Never estimated. */
 export type Usage = { input: number | null; output: number | null; total: number | null };
@@ -115,7 +134,24 @@ export function scrubMessages(messages: ApiMsg[], conn: Connections): ApiMsg[] {
  * Yields text chunks. Ollama and your own endpoints are called from the browser (your keys never pass through the
  * server); Gemini and NVIDIA go through /api/chat, where NVIDIA always uses the server's key.
  */
-export async function* streamChat({ model, messages: raw, conn, signal, power, onUsage, onFinish }: Request) {
+export async function* streamChat(request: Request) {
+  for (let attempt = 0; ; attempt++) {
+    let yielded = false;
+    try {
+      for await (const chunk of attemptStream(request)) {
+        yielded = true;
+        yield chunk;
+      }
+      return;
+    } catch (e) {
+      // Only a dropped connection before any text is sent again; once text arrived, a retry would repeat it.
+      if (request.signal?.aborted || yielded || !(e instanceof NetworkError) || attempt >= NETWORK_RETRIES) throw e;
+      await waitToRetry(attempt, request.signal);
+    }
+  }
+}
+
+async function* attemptStream({ model, messages: raw, conn, signal, power, onUsage, onFinish }: Request) {
   const messages = scrubMessages(raw, conn);
   const direct = model.provider === "ollama" || model.provider === "custom";
   let url = "/api/chat";
@@ -147,12 +183,13 @@ export async function* streamChat({ model, messages: raw, conn, signal, power, o
   } catch (e) {
     if (signal?.aborted) throw e;
     if (direct) report(model, false, model.provider === "ollama" ? "Ollama isn't running (or blocks this site)" : "Can't reach it from the browser");
+    if (!direct) throw new NetworkError(offline() ? "Network error: you're offline. Reconnect, then press Retry (your message is kept)." : "Network error: DevSpace's server couldn't be reached. Check your connection, then press Retry.");
     throw new ConnectionError(
       model.provider === "ollama"
         ? `Can't reach Ollama at ${conn.localUrl}. Start it with OLLAMA_ORIGINS=* ollama serve, or fix the address in Settings.`
         : direct
           ? `Can't reach ${endpoint?.name ?? "your endpoint"}. It may block browser requests (CORS) or be offline.`
-          : "Network error. Check your connection.",
+          : "",
     );
   }
   if (!res.ok || !res.body) {
@@ -179,7 +216,14 @@ export async function* streamChat({ model, messages: raw, conn, signal, power, o
   let answered = false;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        throw new NetworkError(offline() ? "Network error: you went offline during the reply. Reconnect, then press Retry." : "Network error: the connection dropped during the reply. Press Retry.");
+      }
+      const { done, value } = chunk;
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = done ? "" : (lines.pop() ?? ""); // at the end, the last line counts even without a newline
