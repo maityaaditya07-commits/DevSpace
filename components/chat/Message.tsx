@@ -8,6 +8,9 @@ import type { User } from "@/lib/auth";
 import { parseArtifacts, type Segment } from "@/lib/artifacts";
 import type { ChatMsg } from "@/lib/stream";
 
+/** File extension for a created file, from its data URL's type. */
+const mediaExt = (dataUrl: string) => ({ "image/png": "png", "image/webp": "webp", "audio/wav": "wav", "video/mp4": "mp4", "video/webm": "webm" })[/^data:([^;]+)/.exec(dataUrl)?.[1] ?? ""] ?? "jpg";
+
 export function CodeBlock({ children }: { children?: React.ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
@@ -103,7 +106,24 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
         </div>
       )}
 
-      {streaming && !msg.content && <p className="shimmer font-serif text-lg">Thinking…</p>}
+      {msg.media && (
+        <figure className="space-y-2">
+          {msg.media.kind === "image" ? (
+            // A data URL made by DevSpace itself (not model-written markup), so it is safe to show.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={msg.media.dataUrl} alt={msg.media.prompt} className="max-h-[512px] w-auto max-w-full rounded-xl border border-line" />
+          ) : msg.media.kind === "video" ? (
+            <video controls loop playsInline src={msg.media.dataUrl} className="max-h-[512px] w-auto max-w-full rounded-xl border border-line" />
+          ) : (
+            <audio controls src={msg.media.dataUrl} className="w-full max-w-md" />
+          )}
+          <figcaption className="flex flex-wrap items-center gap-x-3 text-xs text-faint">
+            <span>{msg.media.kind === "image" ? "Image" : msg.media.kind === "video" ? (msg.media.from === "image" ? "Video from your picture" : "Video") : "Speech"} · {msg.media.by}{msg.media.by === "Sana" ? " (Pollinations adds a small watermark)" : ""}</span>
+            <a href={msg.media.dataUrl} download={`devspace-${msg.media.kind}.${mediaExt(msg.media.dataUrl)}`} className="hover:text-fg hover:underline">Download</a>
+          </figcaption>
+        </figure>
+      )}
+      {streaming && !msg.content && !msg.media && <p role="status" className="shimmer font-serif text-lg">{msg.status ?? "Thinking…"}</p>}
       {msg.failed ? (
         <div className="space-y-2">
           <p role="alert" className="text-red-500">{msg.content}</p>

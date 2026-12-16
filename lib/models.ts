@@ -1,14 +1,17 @@
-export type Provider = "gemini" | "nvidia" | "ollama" | "custom";
+/** cloud: a provider running on the DevSpace server's key (lib/cloud.ts); its id is in `endpoint`. */
+export type Provider = "gemini" | "nvidia" | "ollama" | "custom" | "cloud";
+export type Task = "reasoning" | "coding" | "vision" | "fast" | "long";
 /** endpoint: for "custom" models, the id of the connection (Settings › Connections) that serves it. */
 /**
  * How a choice of model is saved. Your own connections can offer a model with the same name as NVIDIA's (or each
  * other's), so theirs include the connection: "custom:openrouter:qwen/qwen4-35b-a3b". Others keep the plain id.
  */
-export const pickId = (m: Model) => (m.provider === "custom" ? `custom:${m.endpoint ?? ""}:${m.id}` : m.id);
+export const pickId = (m: Model) => (m.provider === "custom" || m.provider === "cloud" ? `${m.provider}:${m.endpoint ?? ""}:${m.id}` : m.id);
 /** The model a saved choice means. Plain ids saved before connections had their own still find their model. */
 export const findModel = (models: Model[], id: string | null | undefined): Model | null =>
   id ? (models.find((m) => pickId(m) === id) ?? models.find((m) => m.id === id) ?? null) : null;
-export type Model = { id: string; label: string; provider: Provider; note: string; vision?: boolean; endpoint?: string };
+/** tasks: what the model is suited to (lib/cloud.ts tasksOf). contextTokens: only when the provider reported it. */
+export type Model = { id: string; label: string; provider: Provider; note: string; vision?: boolean; endpoint?: string; tasks?: Task[]; contextTokens?: number | null };
 
 // Verify against build.nvidia.com and ai.google.dev: IDs change often. NVIDIA IDs can also be added in Settings.
 export const BUILTIN_MODELS: Model[] = [
@@ -18,10 +21,13 @@ export const BUILTIN_MODELS: Model[] = [
   { id: "nvidia/nemotron-3-ultra-550b-a55b", label: "Nemotron 3 Ultra 550B", provider: "nvidia", note: "NVIDIA, largest" },
 ];
 
+// More free models on the same Google AI Studio key. Tested on the free tier 2026-12-15: each answered a question
+// with a known answer. (Gemma 3 and Gemini 2.5 Flash were retired for new keys, so they're gone.)
 export const GEMMA_MODELS: Model[] = [
-  { id: "gemma-3-27b-it", label: "Gemma 3 27B", provider: "gemini", note: "Google Gemma 3, open weights via AI Studio" },
-  { id: "gemma-3-12b-it", label: "Gemma 3 12B", provider: "gemini", note: "Google Gemma 3, balanced" },
-  { id: "gemma-3-4b-it", label: "Gemma 3 4B", provider: "gemini", note: "Google Gemma 3, fast & light" },
+  { id: "gemini-3-flash-preview", label: "Gemini 3 Flash", provider: "gemini", note: "Google, free tier, stronger reasoning, sees images", vision: true },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite", provider: "gemini", note: "Google, free tier, fastest", vision: true },
+  { id: "gemini-flash-lite-latest", label: "Gemini Flash Lite (latest)", provider: "gemini", note: "Google, free tier, always the newest Lite", vision: true },
+  { id: "gemma-4-31b-it", label: "Gemma 4 31B", provider: "gemini", note: "Google Gemma 4, open weights, free tier (slow: ~30 s)" },
 ];
 
 export const POWER = [
@@ -58,9 +64,10 @@ export const UNKNOWN_CAPS: Capabilities = { contextTokens: null, outputTokens: n
  */
 export const DEFAULT_TIERS: Record<string, Tier> = {
   "gemini-3.5-flash-lite": "light",
-  "gemma-3-4b-it": "light",
-  "gemma-3-12b-it": "standard",
-  "gemma-3-27b-it": "standard",
+  "gemini-3-flash-preview": "standard",
+  "gemini-3.1-flash-lite": "light",
+  "gemini-flash-lite-latest": "light",
+  "gemma-4-31b-it": "standard",
   "nvidia/nemotron-3.5-lightning-30b-a3b": "light",
   "nvidia/nemotron-3.5-super-vl-120b-a12b": "standard",
   "nvidia/nemotron-3-ultra-550b-a55b": "strong",

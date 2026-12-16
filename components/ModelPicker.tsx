@@ -3,7 +3,10 @@ import { useState } from "react";
 import { Icon } from "./Icons";
 import Popover from "./Popover";
 import { useShell } from "./AppShell";
-import { pickId, POWER } from "@/lib/models";
+import { pickId, POWER, type Task } from "@/lib/models";
+
+const TASK_LABEL: Record<Task, string> = { reasoning: "reasoning", coding: "coding", vision: "images", fast: "fast", long: "long documents" };
+const TASK_FILTERS: [Task | null, string][] = [[null, "All"], ["reasoning", "Reasoning"], ["coding", "Coding"], ["vision", "Images"], ["fast", "Fast"], ["long", "Long docs"]];
 import { useAvailability } from "@/lib/availability";
 import { useServerInfo } from "@/lib/server-info";
 import { useConnections, useModelChoice } from "@/lib/settings";
@@ -19,8 +22,9 @@ export default function ModelPicker({ up = true, mode }: { up?: boolean; mode?: 
   const [conn] = useConnections();
   const availability = useAvailability(conn, useServerInfo(), models.some((m) => m.provider === "ollama"));
   const [query, setQuery] = useState("");
+  const [task, setTask] = useState<Task | null>(null);
   const q = query.trim().toLowerCase();
-  const matching = q ? models.filter((m) => `${m.label} ${m.id} ${m.note}`.toLowerCase().includes(q)) : models;
+  const matching = models.filter((m) => (!q || `${m.label} ${m.id} ${m.note}`.toLowerCase().includes(q)) && (!task || m.tasks?.includes(task)));
   const rated = matching.map((m) => ({ m, a: availability(m) }));
   const shown = [...rated.filter((x) => x.a.state !== "down"), ...rated.filter((x) => x.a.state === "down")];
   const ready = rated.filter((x) => x.a.state === "ok").length;
@@ -34,8 +38,8 @@ export default function ModelPicker({ up = true, mode }: { up?: boolean; mode?: 
       className="w-80"
       trigger={({ toggle, open }) => (
         <button onClick={toggle} aria-expanded={open} aria-label="Model and power level" className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg">
-          <span className={`max-w-[9.5rem] truncate ${!auto && current.state === "down" ? "line-through decoration-faint" : ""}`} title={!auto && current.state === "down" ? `${model.label}: ${current.reason ?? "unavailable"}` : undefined}>{auto ? "Auto" : model.label}</span>
-          <span className="text-faint">· {POWER.find((p) => p.id === power)?.label}</span>
+          <span className={`max-w-[5.5rem] truncate sm:max-w-[9.5rem] ${!auto && current.state === "down" ? "line-through decoration-faint" : ""}`} title={!auto && current.state === "down" ? `${model.label}: ${current.reason ?? "unavailable"}` : undefined}>{auto ? "Auto" : model.label}</span>
+          <span className="hidden text-faint sm:inline">· {POWER.find((p) => p.id === power)?.label}</span>
           <Icon name="chevronDown" className="size-4" />
         </button>
       )}
@@ -51,6 +55,15 @@ export default function ModelPicker({ up = true, mode }: { up?: boolean; mode?: 
               aria-label="Filter models"
               className="mb-1 w-full rounded-lg border border-line bg-bg px-3 py-1.5 text-sm outline-none placeholder:text-faint focus:border-faint"
             />
+          )}
+          {models.length > 10 && (
+            <div className="flex flex-wrap gap-1 px-1 pb-1" role="group" aria-label="Show models for">
+              {TASK_FILTERS.map(([t, label]) => (
+                <button key={label} onClick={() => setTask(t)} aria-pressed={task === t} className={`h-6 rounded-md px-2 text-xs transition-colors ${task === t ? "bg-surface-2 text-fg" : "text-muted hover:text-fg"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
           {(ready > 0 || down > 0) && (
             <p className="px-3 pb-1 text-xs text-faint">
@@ -81,7 +94,7 @@ export default function ModelPicker({ up = true, mode }: { up?: boolean; mode?: 
                 >
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate text-[15px] ${a.state === "ok" ? "font-semibold text-fg" : a.state === "down" ? "font-normal text-muted" : "font-normal"}`}>{m.label}</span>
-                    <span className="block truncate text-xs text-faint">{a.state === "down" ? `${a.reason ?? "Can't run right now"} · ${m.note}` : m.note}</span>
+                    <span className="block truncate text-xs text-faint">{a.state === "down" ? `${a.reason ?? "Can't run right now"} · ${m.note}` : m.note}{m.tasks?.length ? ` · ${m.tasks.map((t) => TASK_LABEL[t]).join(", ")}` : ""}</span>
                   </span>
                   {!auto && pickId(m) === pickId(model) && <Icon name="check" className="mt-1 size-4 text-nv-text" />}
                 </button>

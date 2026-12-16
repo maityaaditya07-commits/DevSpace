@@ -135,10 +135,21 @@ button, a { -webkit-tap-highlight-color: transparent; }
   color: transparent;
   animation: shimmer 2.2s linear infinite;
 }
+/* Theme switches crossfade (lib/theme.ts uses a view transition where supported). */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.35s; animation-timing-function: var(--ease); }
+/* Buttons give under the finger. `scale` is its own property, so it never fights a translate or transform.
+   In the base layer, so a button's own transition utilities still win. */
+@layer base {
+  button { transition: scale 0.12s var(--ease); }
+  button:not(:disabled):active { scale: 0.97; }
+}
+/* The mode switcher's pill glides to the selected mode. */
+.mode-pill { transition: left 0.35s var(--ease), width 0.35s var(--ease), opacity 0.2s var(--ease); }
 .reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.6s var(--ease), transform 0.6s var(--ease); transition-delay: var(--d, 0ms); }
 .reveal.in { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+  button:not(:disabled):active { scale: none; }
   .rise, .rise-fast, .blur-in, .pop, .fade-in, .popover, .panel-in, .ide-in, .breathe, .glow, .caret, .shimmer { animation: none; }
   .shimmer { color: var(--muted); background: none; }
   .reveal { opacity: 1; transform: none; }

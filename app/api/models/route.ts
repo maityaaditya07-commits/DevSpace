@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { BUILTIN_MODELS } from "@/lib/models";
+import { cloudCatalog, cloudKey, configuredClouds, openRouterTwin, tasksOf } from "@/lib/cloud";
 import { nvidiaCatalog, serverNvidiaKey } from "@/lib/nvidia";
 
 /**
@@ -9,7 +10,19 @@ import { nvidiaCatalog, serverNvidiaKey } from "@/lib/nvidia";
 export async function GET() {
   await connection(); // per request: the configuration and the catalog are read when asked, not at build time
   const nvidia = serverNvidiaKey();
-  return Response.json({ gemini: !!process.env.GEMINI_API_KEY?.trim(), nvidia: !!nvidia, nvidiaModels: await nvidiaCatalog(nvidia) }, { headers: { "Cache-Control": "no-store" } });
+  const nvidiaModels = await nvidiaCatalog(nvidia);
+  // Cloud providers on the server's keys, each with its offered models and what they're suited to.
+  const cloud = await Promise.all(
+    configuredClouds().map(async (p) => ({
+      id: p.id,
+      name: p.name,
+      models: (await cloudCatalog(p, cloudKey(p))).map((m) => ({ id: m.id, contextTokens: m.contextTokens, tasks: tasksOf(m.id, m.contextTokens) })),
+    })),
+  );
+  // NVIDIA models that OpenRouter can serve when NVIDIA is busy.
+  const or = cloud.find((c) => c.id === "openrouter");
+  const backedUp = or ? nvidiaModels.filter((id) => openRouterTwin(id, or.models.map((m) => m.id))) : [];
+  return Response.json({ gemini: !!process.env.GEMINI_API_KEY?.trim(), nvidia: !!nvidia, nvidiaModels, cloud: cloud.filter((c) => c.models.length), backedUp }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // Model limits as the provider reports them. Fixed host only; the shared key only for allowlisted models.

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShell, TopbarRight } from "@/components/AppShell";
+import CreateMenu, { loadMediaOptions, type CreateChoice } from "./CreateMenu";
 import Composer from "@/components/Composer";
 import { Icon } from "@/components/Icons";
 import { Mark } from "@/components/Logo";
@@ -69,6 +70,8 @@ function ChatBody({ initial }: { initial?: Chat }) {
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [web, setWeb] = useState(false);
+  const [creating, setCreating] = useState<CreateChoice | null>(null); // the next message creates an image, video or speech
+  const [voice, setVoice] = useState("Kore");
   const [busy, setBusy] = useState(false);
   const [incognito, setIncognito] = useState(false);
   const [memoryOn, setMemoryOn] = useState(initial?.memory !== false); // per-chat switch; incognito always disables it
@@ -178,8 +181,98 @@ function ChatBody({ initial }: { initial?: Chat }) {
     }
   }
 
+  /**
+   * Creates an image, speech or a video from the message with a free service (no chat model needed) and keeps it
+   * in the chat. Video runs as a job on the server: its queue position and progress show while it works, and Stop
+   * cancels it there. A failure is shown as such, never answered by a text model or another kind of media.
+   */
+  async function create(text: string, base: ChatMsg[], choice: CreateChoice, image: Attachment | null = null) {
+    if (busy) return;
+    const id = chatId ?? uid();
+    const keys = keysOf(conn);
+    const clean = redactSecrets(text, keys);
+    const history: ChatMsg[] = [...base, { role: "user", content: clean.text, redacted: clean.count || undefined, attachments: image ? [{ ...image, dataUrl: undefined }] : undefined }];
+    const ctrl = (abort.current = new AbortController());
+    const started = Date.now();
+    const what = choice.kind === "video" ? (image ? "video from your picture" : "video") : choice.kind;
+    let status = `Creating ${what} with ${choice.option.name}…`;
+    const show = () => setMsgs([...history, { role: "assistant", content: "", status: `${status} ${Math.round((Date.now() - started) / 1000)}s` }]);
+    const ticker = setInterval(show, 1000);
+    stick.current = true;
+    setChatId(id);
+    if (!incognito) setUserString("chat:active", id);
+    setBusy(true);
+    show();
+    let reply: ChatMsg | null = null;
+    let jobId: string | null = null;
+    const fail = async (res: Response) => { throw new Error((await res.text().catch(() => "")) || `Creating failed (${res.status}).`); };
+    try {
+      let blob: Blob;
+      if (choice.kind === "video") {
+        const res = await fetch("/api/media/video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ option: choice.option.id, prompt: clean.text, image: image?.dataUrl ?? null }), signal: ctrl.signal });
+        if (!res.ok) await fail(res);
+        jobId = ((await res.json()) as { id: string }).id;
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 2500));
+          if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          const s = await fetch(`/api/media/video?id=${jobId}`, { signal: ctrl.signal });
+          if (!s.ok) await fail(s);
+          const j = (await s.json()) as { state: string; message?: string; progress?: number; etaSeconds?: number; error?: string };
+          if (j.state === "failed") throw new Error(j.error ?? "The video couldn't be made.");
+          if (j.state === "cancelled") throw new DOMException("Stopped", "AbortError");
+          status = `${j.message ?? "Working"}${j.progress ? ` · ${Math.round(j.progress * 100)}%` : ""}${j.etaSeconds ? ` · about ${j.etaSeconds}s to start` : ""} · ${choice.option.name} ·`;
+          if (j.state === "done") break;
+        }
+        const file = await fetch(`/api/media/video?id=${jobId}&file=1`, { signal: ctrl.signal });
+        if (!file.ok) await fail(file);
+        jobId = null;
+        blob = await file.blob();
+      } else {
+        const res = await fetch("/api/media", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ option: choice.option.id, prompt: clean.text, voice }), signal: ctrl.signal });
+        if (!res.ok) await fail(res);
+        blob = await res.blob();
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(new Error("Could not read the result."));
+        r.readAsDataURL(blob);
+      });
+      reply = { role: "assistant", content: "", media: { kind: choice.kind, dataUrl, prompt: clean.text, by: choice.option.name, from: image ? "image" : undefined } };
+    } catch (e) {
+      if (!ctrl.signal.aborted) reply = { role: "assistant", content: (e as Error).message, failed: true };
+    } finally {
+      clearInterval(ticker);
+      if (jobId && ctrl.signal.aborted) void fetch(`/api/media/video?id=${jobId}`, { method: "DELETE" }).catch(() => {});
+      void loadMediaOptions(true); // the menu reflects limits or outages this request ran into
+      const next = reply ? [...history, reply] : history;
+      setMsgs(next);
+      setBusy(false);
+      if (!incognito) {
+        saveChat({
+          id,
+          title: getChat(id)?.title ?? initial?.title ?? titleFrom(history.find((m) => m.role === "user")?.content ?? ""),
+          messages: next.filter((m) => !m.failed),
+          updated: Date.now(),
+          starred: getChat(id)?.starred ?? initial?.starred,
+          projectId,
+          memory: memoryOn ? undefined : false,
+        });
+      }
+    }
+  }
+
   function submit() {
     const text = draft.trim();
+    if (creating) {
+      if (!text) return; // a description is needed
+      // Video: an attached picture is the first frame (image-to-video). Other files aren't used for creating.
+      const image = creating.kind === "video" && creating.option.capabilities.includes("image-to-video") ? (files.find((f) => f.kind === "image" && f.dataUrl) ?? null) : null;
+      setDraft("");
+      if (image) setFiles([]);
+      void create(text, msgs, creating, image);
+      return;
+    }
     if ((!text && !files.length) || missing) return; // keep the draft so it can be sent once connected
     const sending = files;
     setDraft("");
@@ -213,7 +306,10 @@ function ChatBody({ initial }: { initial?: Chat }) {
 
   function retry() {
     const i = msgs.findLastIndex((m) => m.role === "user");
-    if (i >= 0) void send(msgs[i].content, msgs.slice(0, i), msgs[i].attachments ?? [], web);
+    if (i < 0) return;
+    // A failed creation is retried as a creation, with the option that was chosen.
+    if (creating && msgs[i + 1]?.failed) void create(msgs[i].content, msgs.slice(0, i), creating, null);
+    else void send(msgs[i].content, msgs.slice(0, i), msgs[i].attachments ?? [], web);
   }
 
   const openSeg = openArt
@@ -236,6 +332,8 @@ function ChatBody({ initial }: { initial?: Chat }) {
       web={web}
       onWeb={setWeb}
       focusSignal={focus}
+      placeholder={creating ? (creating.kind === "image" ? "Describe the image to create…" : creating.kind === "video" ? "Describe the video (attach a picture to animate it)…" : "Type the words to speak…") : undefined}
+      extraLeft={<CreateMenu value={creating} onChange={setCreating} voice={voice} onVoice={setVoice} />}
       notice={
         missing && (
           <p className="flex items-center justify-between gap-3 rounded-xl bg-surface-2 px-3 py-2 text-sm text-muted">
