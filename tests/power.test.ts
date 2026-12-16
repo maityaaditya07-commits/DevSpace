@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { POST, reasoningEffort } from "../app/api/chat/route";
+import { nemotronThinkingOff, POST, reasoningEffort } from "../app/api/chat/route";
 import { resetCloudCache } from "../lib/cloud";
 import { resetGuard } from "../lib/guard";
 import { POWER, POWER_PROMPT } from "../lib/models";
@@ -40,6 +40,30 @@ describe("power level", () => {
     assert.deepEqual(POWER.map((p) => p.id), ["low", "medium", "high", "max"]);
     assert.equal(POWER_PROMPT.medium, "");
     for (const p of ["low", "high", "max"] as const) assert.ok(POWER_PROMPT[p].length > 10);
+  });
+
+  test("Nemotron on NVIDIA thinks except at Low, or when a retry asks for no thinking", async () => {
+    assert.equal(nemotronThinkingOff("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "medium"), false);
+    assert.equal(nemotronThinkingOff("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "max", true), true);
+    assert.equal(nemotronThinkingOff("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "low"), true);
+    assert.equal(nemotronThinkingOff("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "high"), false);
+    assert.equal(nemotronThinkingOff("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "max"), false);
+    assert.equal(nemotronThinkingOff("nvidia", "qwen/qwen4-35b-a3b", "low"), false);
+    assert.equal(nemotronThinkingOff("cloud", "nvidia/nemotron-3.5-super-vl:free", "low"), false);
+    const saved = process.env.NVIDIA_API_KEY;
+    process.env.NVIDIA_API_KEY = "nvapi-test-key-12345678";
+    try {
+      const nv = (power: string) => POST(new Request("http://t/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "nvidia", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", messages: [{ role: "user", content: "hi" }], power }) }));
+      await nv("low");
+      assert.deepEqual(sent.at(-1)!.body.chat_template_kwargs, { enable_thinking: false });
+      await nv("medium");
+      assert.ok(!("chat_template_kwargs" in sent.at(-1)!.body));
+      await nv("max");
+      assert.ok(!("chat_template_kwargs" in sent.at(-1)!.body));
+    } finally {
+      if (saved === undefined) delete process.env.NVIDIA_API_KEY;
+      else process.env.NVIDIA_API_KEY = saved;
+    }
   });
 
   test("gpt-oss gets its own reasoning effort; other models don't", () => {

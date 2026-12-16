@@ -1,7 +1,7 @@
 // Connects routing decisions to real model calls: the right model per job, the right context budget, fallback when
 // a provider is rate limiting or down (before any text, so a reply never mixes two models), and cancellation.
 import { useCallback, useMemo } from "react";
-import { budgetFor, fitMessages } from "./budget";
+import { budgetFor, fitMessages, TRY_FIRST_BUDGET } from "./budget";
 import type { Detected } from "./capabilities";
 import type { ModelPort } from "./engine/types";
 import { DEFAULT_TIERS, findModel, pickId, UNKNOWN_CAPS, type Capabilities, type Model } from "./models";
@@ -9,7 +9,7 @@ import { DEFAULT_ROUTING, route, type ModeName, type Route, type Routing, type T
 import { missingConnection, useConnections, useModels, type Connections } from "./settings";
 import { knownAvailability } from "./availability";
 import { readUser, useUserJson, useUserString, writeUser } from "./store";
-import { ConnectionError, ProviderError, RateLimitError, streamChat, type ApiMsg, type Usage } from "./stream";
+import { ConnectionError, ContextLimitError, IncompleteError, NetworkError, ProviderError, RateLimitError, RESTART, streamChat, type ApiMsg, type Usage } from "./stream";
 import type { Power } from "./models";
 
 const NONE: Partial<Routing> = {};
@@ -48,7 +48,13 @@ export const saveUserCaps = (id: string, caps: Partial<Capabilities> | null) => 
 /** Worth trying another model: rate limits, provider outages, unreachable providers. Not bad keys or bad requests. */
 export const shouldFallBack = (e: unknown) => e instanceof RateLimitError || e instanceof ProviderError || (e instanceof ConnectionError && /network|can't reach/i.test(e.message));
 
-export type PortEvents = { onFallback?: (from: Model, to: Model, reason: string) => void; onAnswered?: (model: Model) => void; onUsage?: (model: Model, usage: Usage) => void };
+export type PortEvents = {
+  onFallback?: (from: Model, to: Model, reason: string) => void;
+  onAnswered?: (model: Model) => void;
+  onUsage?: (model: Model, usage: Usage) => void;
+  /** Part of the prompt was left out to fit the model (the oldest messages, or the middle of a long one). */
+  onTrimmed?: (model: Model, what: { omitted: number; shortened: boolean }) => void;
+};
 
 /** A ModelPort for one routing decision. Prompts are fitted to each model's budget before sending. */
 export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Capabilities, events: PortEvents = {}, power?: Power): ModelPort | null {
@@ -58,21 +64,39 @@ export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Ca
   return {
     label: primary.label,
     budget: budgetFor(capsOf(pickId(primary))).tokens,
-    async *stream(messages: ApiMsg[], signal: AbortSignal, meta?: { onUsage?: (u: { input: number | null; output: number | null }) => void }) {
+    async *stream(messages: ApiMsg[], signal: AbortSignal, meta?: { onUsage?: (u: { input: number | null; output: number | null }) => void; onThinking?: (text: string) => void }) {
       let last: unknown;
       for (let i = 0; i < candidates.length; i++) {
         const model = candidates[i];
         let yielded = false;
         try {
-          const fitted = fitMessages(messages, budgetFor(capsOf(pickId(model))).tokens).messages;
-          for await (const chunk of streamChat({ model, messages: fitted, conn, signal, power, onUsage: (u) => { events.onUsage?.(model, u); meta?.onUsage?.({ input: u.input, output: u.output ?? (u.total !== null && u.input !== null ? Math.max(0, u.total - u.input) : null) }); } })) {
-            yielded = true;
-            yield chunk;
+          // A known context is respected. An unknown one is not guessed: the whole prompt is tried, and only if
+          // the provider says it is too long is it fitted to a conservative size and sent again.
+          const b = budgetFor(capsOf(pickId(model)));
+          const budgets = b.known ? [b.tokens] : [Math.max(b.tokens, TRY_FIRST_BUDGET), b.tokens];
+          for (let k = 0; ; k++) {
+            const fit = fitMessages(messages, budgets[k]);
+            try {
+              for await (const chunk of streamChat({ model, messages: fit.messages, conn, signal, power, onThinking: meta?.onThinking, onUsage: (u) => { events.onUsage?.(model, u); meta?.onUsage?.({ input: u.input, output: u.output ?? (u.total !== null && u.input !== null ? Math.max(0, u.total - u.input) : null) }); } })) {
+                if (chunk !== RESTART) yielded = true;
+                yield chunk;
+              }
+              if (fit.omitted || fit.shortened) events.onTrimmed?.(model, { omitted: fit.omitted, shortened: fit.shortened });
+              break;
+            } catch (e) {
+              if (!(e instanceof ContextLimitError) || yielded || k + 1 >= budgets.length || signal.aborted) throw e;
+            }
           }
           events.onAnswered?.(model);
           return;
         } catch (e) {
-          if (signal.aborted || yielded || !shouldFallBack(e) || i === candidates.length - 1) throw e;
+          if (signal.aborted || i === candidates.length - 1) throw e;
+          // Before any text, outages move on. After text, a reply this model could not finish (overloaded, filtered,
+          // cut off) is answered again by the next model from the start, replacing the unfinished text.
+          // A prompt too long even after fitting goes to the next model, which may have more room.
+          const handOver = yielded ? e instanceof IncompleteError || e instanceof ProviderError || e instanceof NetworkError : shouldFallBack(e) || e instanceof ContextLimitError;
+          if (!handOver) throw e;
+          if (yielded) yield RESTART; // its unfinished text is on screen: the next model's answer replaces it
           last = e;
           events.onFallback?.(model, candidates[i + 1], (e as Error).message);
         }

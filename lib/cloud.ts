@@ -22,6 +22,8 @@ export type CloudProvider = {
    * (no model list, no checks, no chats). For hosts that currently give this account nothing free.
    */
   optIn?: string;
+  /** Output tokens to ask for when the host's default is too low for long work (Groq stops at 3,072). */
+  maxOutput?: number;
 };
 
 // Free only: each has a free tier (or free models) that needs an account but no payment. Paid-only hosts are left
@@ -29,7 +31,7 @@ export type CloudProvider = {
 export const CLOUD: CloudProvider[] = [
   // Only its free models (":free"); everything else on OpenRouter costs money.
   { id: "openrouter", name: "OpenRouter", env: "OPENROUTER_API_KEY", base: "https://openrouter.ai/api/v1", offer: (id) => id.endsWith(":free") },
-  { id: "groq", name: "Groq", env: "GROQ_API_KEY", base: "https://api.groq.com/openai/v1" },
+  { id: "groq", name: "Groq", env: "GROQ_API_KEY", base: "https://api.groq.com/openai/v1", maxOutput: 8192 }, // free plan: 8,000 tokens a minute
   { id: "cerebras", name: "Cerebras", env: "CEREBRAS_API_KEY", base: "https://api.cerebras.ai/v1" },
   { id: "sambanova", name: "SambaNova", env: "SAMBANOVA_API_KEY", base: "https://api.sambanova.ai/v1" },
   { id: "mistral", name: "Mistral", env: "MISTRAL_API_KEY", base: "https://api.mistral.ai/v1" },

@@ -124,7 +124,13 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
           </figcaption>
         </figure>
       )}
-      {streaming && !msg.content && !msg.media && <p role="status" className="shimmer font-serif text-lg">{msg.status ?? "Thinking…"}</p>}
+      {streaming && !msg.content && !msg.media && <p role="status" className="shimmer font-serif text-lg">{msg.status ?? (msg.thinking ? `Thinking… ${msg.thinking.seconds}s` : "Thinking…")}</p>}
+      {streaming && !!msg.thinking?.text && (
+        <details className="rounded-xl border border-line bg-surface px-3 py-2 text-sm text-muted" open={!msg.content}>
+          <summary className="cursor-pointer select-none text-faint">{msg.content ? `Thought for ${msg.thinking.seconds}s` : "Show thinking"}</summary>
+          <p className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-5">{msg.thinking.text.slice(-2000)}</p>
+        </details>
+      )}
       {msg.failed ? (
         <div className="space-y-2">
           <p role="alert" className="text-red-500">{msg.content}</p>
@@ -152,6 +158,10 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
         )
       )}
 
+      {msg.trimmed && !streaming && <p role="note" className="text-sm text-muted">Note: {msg.trimmed}</p>}
+      {msg.stopped && !streaming && (
+        <p role="alert" className="text-sm text-red-500">The reply stopped before it was finished: {msg.stopped} {onRetry ? "Press Retry to try again, or pick another model." : ""}</p>
+      )}
       {streaming ? (
         msg.content && <Mark height={22} className="breathe" />
       ) : (

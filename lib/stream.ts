@@ -2,6 +2,8 @@ import type { Connections } from "./settings";
 import type { Proposal } from "./memory-core";
 import type { Model, Power } from "./models";
 import { keysOf, redactSecrets } from "./secrets";
+import { joinChunk, RESTART } from "./restart";
+export { RESTART } from "./restart";
 
 export type Attachment = { name: string; kind: "text" | "image"; text?: string; dataUrl?: string };
 export type Source = { title: string; url: string };
@@ -17,6 +19,9 @@ export type ChatMsg = {
   redacted?: number; // secrets removed from this message before it was sent or saved
   media?: { kind: "image" | "speech" | "video"; dataUrl: string; prompt: string; by: string; from?: "image" }; // something DevSpace created
   status?: string; // while creating: what is happening now (not saved)
+  stopped?: string; // the reply stopped before it was finished: why (its text so far is kept)
+  trimmed?: string; // part of the prompt was left out to fit the model: what (so the reader knows)
+  thinking?: { text: string; seconds: number }; // while answering: the model's reasoning so far (not saved)
 };
 
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
@@ -38,6 +43,29 @@ export class UsageLimitError extends Error {}
 export class ContextLimitError extends Error {}
 /** The provider failed (5xx) or was unreachable: worth retrying, or trying another model. */
 export class ProviderError extends Error {}
+/** A reply that ended before it was finished: cut at the output limit, stopped by a recitation filter, or a
+ * stream that just ended (some providers report an error as plain text mid-stream). Continued automatically. */
+export class IncompleteError extends ProviderError {
+  kind: IncompleteKind;
+  constructor(message: string, kind: IncompleteKind) {
+    super(message);
+    this.kind = kind;
+  }
+}
+export type IncompleteKind = "limit" | "recitation" | "overload" | "early";
+
+/** Why a reply ended unfinished, from its finish reason and anything else the stream carried; null when it finished. */
+export function incompleteReason(finish: string | null, sawDone: boolean, stray: string, answered: boolean): { resumable: boolean; kind: IncompleteKind; message: string } | null {
+  const f = (finish ?? "").toLowerCase();
+  if (f === "length" || f === "max_tokens") return { resumable: true, kind: "limit", message: "The reply reached the model's output limit." };
+  if (/recitation/.test(f)) return { resumable: true, kind: "recitation", message: "The provider's recitation filter stopped the reply." };
+  if (/content_filter|safety|blocked/.test(f)) return { resumable: false, kind: "early", message: "The provider's content filter stopped this reply." };
+  if (finish || sawDone) return null;
+  const err = /"message"\s*:\s*"([^"]{1,300})"/.exec(stray)?.[1];
+  if (err) return { resumable: true, kind: /high demand|overload|unavailable|rate|quota|exhausted|503|429/i.test(stray) ? "overload" : "early", message: `The provider stopped partway: ${err}` };
+  return answered ? { resumable: true, kind: "early", message: "The reply stopped before it was finished." } : null;
+}
+
 /** The connection to DevSpace's server failed or dropped (not a refusal): worth retrying, then another model. */
 export class NetworkError extends ConnectionError {}
 
@@ -115,10 +143,16 @@ type Request = {
   signal?: AbortSignal;
   power?: Power; // the user's power level; the server turns it into a model's own effort setting where one exists
   onUsage?: (usage: Usage) => void; // only called when the provider reports token counts
-  onFinish?: (reason: string | null) => void; // "stop", "length" (cut off at the output limit), ...
+  onFinish?: (reason: string | null) => void;
+  /** Ask the model to answer without its hidden thinking (set on a retry after a think ran out of time). */
+  noThinking?: boolean;
+  /** The model's visible reasoning as it arrives (models that think before answering), never part of the reply. */
+  onThinking?: (text: string) => void;
+  /** Text already written by another model: this one continues it (see the router's handover). */
+  continueFrom?: string; // "stop", "length" (cut off at the output limit), ...
 };
 
-const CONTEXT_ERROR = /context (length|window)|maximum context|too many tokens|token limit|prompt is too long|input is too long|exceeds the (maximum|limit)|reduce the length/i;
+const CONTEXT_ERROR = /context (length|window)|maximum context|too many tokens|token limit|prompt is too long|input is too long|exceeds the (maximum|limit)|reduce the length|request too large|payload too large/i;
 
 /** Keys configured in Settings, so they are never sent to a model even if pasted into a message. */
 const knownKeys = (conn: Connections) => keysOf(conn);
@@ -141,7 +175,7 @@ export const RESUME_PROMPT =
 const DROPPED_TEXT = "stopped sending partway through the reply"; // the server's event when the provider stops (lib/sse.ts)
 
 /** A connection problem, not a refusal: a dropped connection, or the provider stopping mid-reply. */
-const isDrop = (e: unknown) => e instanceof NetworkError || (e instanceof ProviderError && e.message.includes(DROPPED_TEXT));
+const isDrop = (e: unknown) => e instanceof NetworkError || e instanceof IncompleteError || (e instanceof ProviderError && e.message.includes(DROPPED_TEXT));
 
 const HOLD = 120;
 const MAX_PARTIAL = 48; // a run without spaces longer than this (a URL, code) is passed on anyway
@@ -156,32 +190,57 @@ export function dropOverlap(before: string, next: string): string {
 }
 
 /**
- * Streams a reply, surviving connection problems: a request that fails before any text is sent again, and a reply
- * cut off partway (a phone that went to the background, a network change, a host's time limit) is continued from
- * where it stopped, so the caller receives one uninterrupted reply.
+ * Joins a continuation to what was written before it: drops a re-opened code fence and any repeated words. When the
+ * model started its answer over instead of continuing (some do, whatever they are asked), says so: the caller then
+ * replaces the earlier text with the new answer.
+ */
+export function joinContinuation(before: string, head: string): { restart: boolean; text: string } {
+  const norm = (t: string) => t.replace(/^\s*```[\w+-]*\s*\n/, "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (norm(before).length >= 20 && norm(head).startsWith(norm(before).slice(0, 40))) return { restart: true, text: head };
+  const insideFence = (before.match(/```/g) ?? []).length % 2 === 1;
+  const next = insideFence ? head.replace(/^\s*```[\w+-]*[ \t]*\n/, "") : head;
+  return { restart: false, text: dropOverlap(before, next) };
+}
+
+const SAME_MODEL_RESTARTS = 2;
+const LONG_THINK_MS = 150_000;
+
+/**
+ * Streams a reply, surviving connection problems. A request that fails before any text is sent again. A reply cut
+ * off partway (a phone that went to the background, a network change, a host's time limit) is answered again from
+ * the start after RESTART, so the caller ends up with one clean answer; a provider that is overloaded or filtered
+ * mid-reply is left to the router, which restarts the answer on the next model. Only a reply that reached the
+ * model's output limit is continued from where it stopped (answering again would stop at the same place).
  */
 export async function* streamChat(request: Request) {
   let soFar = "";
   let retries = 0;
-  let resumes = 0;
+  let continues = 0;
+  let restarts = 0;
+  let noThinking = request.noThinking ?? false;
   for (;;) {
-    const req = soFar ? { ...request, messages: [...request.messages, { role: "assistant" as const, content: soFar }, { role: "user" as const, content: RESUME_PROMPT }] } : request;
+    const continuing = soFar.length > 0;
+    const startedAt = Date.now();
+    let thought = false;
+    const base = { ...request, noThinking, onThinking: (t: string) => { thought = true; request.onThinking?.(t); } };
+    const req = continuing ? { ...base, messages: [...request.messages, { role: "assistant" as const, content: soFar }, { role: "user" as const, content: RESUME_PROMPT }] } : base;
     let got = false;
-    const resuming = soFar.length > 0;
-    let head = ""; // a continuation's first characters, held until any repeat of the earlier text is trimmed
-    let trimmed = !resuming;
-    let partial = ""; // the word still being written: held back until it ends (dropped if the connection drops)
+    let head = ""; // a continuation's first characters, held until it is clear how they join the earlier text
+    let joined = !continuing;
+    let partial = ""; // the word still being written: held back until it ends
     try {
       for await (const chunk of attemptStream(req)) {
         got = true;
         let out = chunk;
-        if (!trimmed) {
+        if (!joined) {
           head += chunk;
           if (head.length < HOLD) continue;
-          out = dropOverlap(soFar, head);
-          trimmed = true;
+          const j = joinContinuation(soFar, head);
+          joined = true;
+          if (j.restart) { yield RESTART; soFar = ""; }
+          out = j.text;
         }
-        // Only whole words are passed on, so a cut lands between words and a continuation joins cleanly.
+        // Only whole words are passed on, so a cut never splits a word.
         const text = partial + out;
         const cut = Math.max(text.lastIndexOf(" "), text.lastIndexOf("\n"), text.lastIndexOf("\t"));
         const ready = text.length - cut - 1 > MAX_PARTIAL ? text : text.slice(0, cut + 1);
@@ -189,35 +248,53 @@ export async function* streamChat(request: Request) {
         soFar += ready;
         if (ready) yield ready;
       }
-      const rest = partial + (!trimmed && head ? dropOverlap(soFar, head) : "");
-      soFar += rest;
-      if (rest) yield rest;
+      if (!joined && head) {
+        const j = joinContinuation(soFar, head);
+        if (j.restart) { yield RESTART; soFar = ""; }
+        partial += j.text;
+      }
+      soFar += partial;
+      if (partial) yield partial;
       return;
     } catch (e) {
       if (request.signal?.aborted || !isDrop(e)) {
-        if (partial) yield partial; // not resumable: show everything that arrived
+        if (partial) yield partial; // not recoverable here: show everything that arrived
         throw e;
       }
-      if (got || (soFar && retries >= NETWORK_RETRIES)) {
-        // Text arrived in this try: continue from it (a fresh request also gets a fresh server time limit).
-        if (resumes >= RESUME_LIMIT) throw e;
-        resumes++;
+      const kind = e instanceof IncompleteError ? e.kind : "network";
+      if (kind === "limit") {
+        // Cut at the output limit: the text is whole as far as it goes; continue it.
+        if (continues >= RESUME_LIMIT) { if (partial) yield partial; throw e; }
+        soFar += partial;
+        if (partial) yield partial;
+        continues++;
+        continue;
+      }
+      if (got || soFar) {
+        // Cut off partway: answer again from the start. Overloads and filters go to the next model (the router).
+        if (kind === "overload" || kind === "recitation" || restarts >= (kind === "network" ? SAME_MODEL_RESTARTS : 1)) throw e;
+        restarts++;
         retries = 0;
+        soFar = "";
+        yield RESTART;
         await waitToRetry(0, request.signal);
         continue;
       }
       if (retries >= NETWORK_RETRIES) throw e;
+      // A long think that ended without an answer most likely ran into the host's time limit (300 s on Vercel's
+      // free plan): ask again without hidden thinking, which answers well within it.
+      if (thought && Date.now() - startedAt > LONG_THINK_MS) noThinking = true;
       await waitToRetry(retries++, request.signal);
     }
   }
 }
 
-async function* attemptStream({ model, messages: raw, conn, signal, power, onUsage, onFinish }: Request) {
+async function* attemptStream({ model, messages: raw, conn, signal, power, onUsage, onFinish, onThinking, noThinking }: Request) {
   const messages = scrubMessages(raw, conn);
   const direct = model.provider === "ollama" || model.provider === "custom";
   let url = "/api/chat";
   let headers: Record<string, string> = { "Content-Type": "application/json" };
-  let body: Record<string, unknown> = { provider: model.provider, model: model.id, messages, ...(model.provider === "gemini" && conn.geminiKey ? { apiKey: conn.geminiKey } : {}), ...(model.provider === "cloud" ? { cloud: model.endpoint } : {}), ...(power ? { power } : {}) };
+  let body: Record<string, unknown> = { provider: model.provider, model: model.id, messages, ...(model.provider === "gemini" && conn.geminiKey ? { apiKey: conn.geminiKey } : {}), ...(model.provider === "cloud" ? { cloud: model.endpoint } : {}), ...(power ? { power } : {}), ...(noThinking ? { thinking: false } : {}) };
   const endpoint = model.provider === "custom" ? conn.endpoints.find((e) => e.id === model.endpoint) : undefined;
 
   if (model.provider === "ollama") {
@@ -275,6 +352,15 @@ async function* attemptStream({ model, messages: raw, conn, signal, power, onUsa
   let usage: Usage | null = null;
   let finish: string | null = null;
   let answered = false;
+  let sawDone = false;
+  let stray = ""; // lines that aren't events: some providers send an error this way mid-stream
+  // A reply that ended unfinished is reported (and continued by streamChat), never passed off as complete.
+  // Only for DevSpace's own route: your own endpoints and Ollama may not report how a reply ended.
+  const check = () => {
+    if (direct) return;
+    const why = incompleteReason(finish, sawDone, stray, answered);
+    if (why) throw why.resumable ? new IncompleteError(why.message, why.kind) : new Error(why.message);
+  };
   try {
     for (;;) {
       let chunk: ReadableStreamReadResult<Uint8Array>;
@@ -290,16 +376,17 @@ async function* attemptStream({ model, messages: raw, conn, signal, power, onUsa
       buffer = done ? "" : (lines.pop() ?? ""); // at the end, the last line counts even without a newline
       for (const line of lines) {
         const event = readEvent(line);
-        if (event === DONE) return;
-        if (!event) continue;
+        if (event === DONE) { sawDone = true; check(); return; }
+        if (!event) { if (!line.startsWith("data:") && !line.startsWith(":") && stray.length < 4000) stray += line; continue; }
         if (event.usage) usage = event.usage;
         if (event.finish) finish = event.finish;
+        if (event.thinking) onThinking?.(event.thinking);
         if (event.text) {
           if (!answered) { answered = true; report(model, true); }
           yield event.text;
         }
       }
-      if (done) return;
+      if (done) { check(); return; }
     }
   } finally {
     reader.cancel().catch(() => {});
@@ -315,7 +402,7 @@ async function* attemptStream({ model, messages: raw, conn, signal, power, onUsa
 
 const DONE = Symbol("done");
 
-type Event = { text?: string; usage?: Usage; finish?: string };
+type Event = { text?: string; thinking?: string; usage?: Usage; finish?: string };
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 
 /** One SSE line: text, usage or finish reason; DONE; or null to skip. Throws when the server reports an error mid-stream. */
@@ -323,7 +410,7 @@ export function readEvent(line: string): Event | typeof DONE | null {
   if (!line.startsWith("data:")) return null;
   const data = line.slice(5).trim();
   if (data === "[DONE]") return DONE;
-  let json: { choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[]; error?: unknown; usage?: Record<string, unknown> | null };
+  let json: { choices?: { delta?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown }; finish_reason?: unknown }[]; error?: unknown; usage?: Record<string, unknown> | null };
   try {
     json = JSON.parse(data);
   } catch {
@@ -340,13 +427,15 @@ export function readEvent(line: string): Event | typeof DONE | null {
   const out: Event = {};
   const text = json.choices?.[0]?.delta?.content;
   if (typeof text === "string" && text) out.text = text;
+  const thinking = json.choices?.[0]?.delta?.reasoning ?? json.choices?.[0]?.delta?.reasoning_content;
+  if (typeof thinking === "string" && thinking) out.thinking = thinking;
   const finish = json.choices?.[0]?.finish_reason;
   if (typeof finish === "string") out.finish = finish;
   if (json.usage && typeof json.usage === "object") {
     const u = { input: count(json.usage.prompt_tokens), output: count(json.usage.completion_tokens), total: count(json.usage.total_tokens) };
     if (u.input !== null || u.output !== null || u.total !== null) out.usage = u;
   }
-  return out.text || out.finish || out.usage ? out : null;
+  return out.text || out.thinking || out.finish || out.usage ? out : null;
 }
 
 function errorText(error: unknown): string {
@@ -377,6 +466,6 @@ async function errorDetail(res: Response): Promise<string> {
 /** One short non-streaming call, used for connection tests and summaries. */
 export async function complete(req: Request): Promise<string> {
   let out = "";
-  for await (const chunk of streamChat(req)) out += chunk;
+  for await (const chunk of streamChat(req)) out = joinChunk(out, chunk);
   return out;
 }

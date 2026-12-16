@@ -191,6 +191,8 @@ export function parseReply(text: string): Parsed {
   }
 
   prose += text.slice(pos);
+  // A closing tag with no opening one (models sometimes close a file twice) is protocol noise, not prose.
+  prose = prose.replace(/<\/(?:file|run|todos|tool_call)>/g, "").replace(/\n{3,}/g, "\n\n");
   return { prose: prose.trim(), changes: [...byPath.values()], runs, todos, actions, incomplete, fabricated: !!fake };
 }
 

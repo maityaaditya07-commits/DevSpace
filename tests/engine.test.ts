@@ -421,3 +421,23 @@ describe("web_search tool", () => {
     assert.equal(res.error?.recoverable, true);
   });
 });
+
+import { wrapUp } from "../lib/engine/runner";
+import { MAX_TOOL_ROUNDS } from "../lib/engine/observe";
+
+test("a step is told to wrap up near its round limit, not cut off", () => {
+  assert.equal(wrapUp(0), "");
+  assert.match(wrapUp(MAX_TOOL_ROUNDS - 2), /One round is left/);
+  assert.match(wrapUp(MAX_TOOL_ROUNDS - 1), /last round[^]*do not call any tool[^]*step_result/);
+});
+
+import { parseStepReply } from "../lib/engine/observe";
+
+test("a document written as a bare <create_document> tag is taken as the deliverable, not shown as text", () => {
+  const r = parseStepReply('Here it is.\n<create_document name="report.md" type="markdown"># Title\n\nBody</create_document>\n<step_result>Wrote the report.</step_result>');
+  assert.equal(r.deliverables.length, 1);
+  assert.equal(r.deliverables[0].name, "report.md");
+  assert.equal(r.deliverables[0].content, "# Title\n\nBody");
+  assert.equal(r.deliverables[0].complete, true);
+  assert.doesNotMatch(r.prose, /create_document/);
+});

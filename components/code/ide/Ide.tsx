@@ -42,6 +42,7 @@ import AiReview, { type ReviewState } from "./AiReview";
 import LivePreview, { useDevServer } from "./LivePreview";
 import SearchView, { type ReplaceChange, type SearchFn } from "./SearchView";
 import { decorations, MultiSourceControl, useGitStatus } from "./SourceControl";
+import { joinChunk } from "@/lib/restart";
 
 type View = "explorer" | "search" | "scm" | "tasks" | "sessions";
 type PanelTab = "problems" | "terminal" | "changes" | "activity";
@@ -160,7 +161,7 @@ export default function Ide(p: IdeProps) {
       const show = (done: boolean, error?: string) => setReview((r) => (r && r.id === id ? { ...r, raw, done, error } : r));
       try {
         for await (const chunk of model.stream(rewritePrompt(kind, path, detectLanguage(path), original, around, problem), ctrl.signal)) {
-          raw += chunk;
+          raw = joinChunk(raw, chunk);
           if (!frame) frame = requestAnimationFrame(() => { frame = 0; show(false); });
         }
         cancelAnimationFrame(frame);
