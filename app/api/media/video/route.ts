@@ -1,3 +1,4 @@
+import { guard } from "@/lib/guard";
 import { MediaError } from "@/lib/media";
 import { cancelVideo, jobStatus, startVideo, takeVideo } from "@/lib/video";
 
@@ -5,6 +6,8 @@ const ID = /^[0-9a-f-]{36}$/;
 
 /** Starts a video job: { option, prompt, image? (data URL for image-to-video) } → the job's status. */
 export async function POST(req: Request) {
+  const refused = guard(req, "video");
+  if (refused) return refused;
   const body = (await req.json().catch(() => null)) as { option?: unknown; prompt?: unknown; image?: unknown } | null;
   if (!body || typeof body.option !== "string" || typeof body.prompt !== "string" || (body.image != null && typeof body.image !== "string")) return new Response("Bad request", { status: 400 });
   try {

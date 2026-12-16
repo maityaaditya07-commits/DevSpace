@@ -1,3 +1,4 @@
+import { guard } from "@/lib/guard";
 import { BUILTIN_MODELS, GEMMA_MODELS } from "@/lib/models";
 import { cloudBase, cloudById, cloudCatalog, cloudKey, openRouterTwin } from "@/lib/cloud";
 import { MODEL_ID_LOOSE, nvidiaBase, nvidiaCatalog, redactAccount, serverNvidiaKey } from "@/lib/nvidia";
@@ -8,6 +9,8 @@ const endpoint = (provider: "gemini" | "nvidia") =>
   provider === "gemini" ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" : `${nvidiaBase()}/chat/completions`;
 
 export async function POST(req: Request) {
+  const refused = guard(req, "chat");
+  if (refused) return refused;
   const body = await req.json().catch(() => null);
   const { provider, model, messages, apiKey, cloud } = body ?? {};
 
