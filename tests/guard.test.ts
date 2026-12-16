@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
 import { POST as chatPOST } from "../app/api/chat/route";
-import { callerOf, crossSite, guard, LIMITS, resetGuard, take } from "../lib/guard";
+import { callerOf, crossSite, guard, LIMITS, protect, resetGuard, take } from "../lib/guard";
+import { userIdOf } from "../lib/server-auth";
 import { migrateConnections } from "../lib/connections";
 import { streamChat, UsageLimitError } from "../lib/stream";
 
@@ -72,6 +73,40 @@ describe("server guard: limits and same-site check", () => {
     try {
       const run = async () => { for await (const _ of streamChat({ model: { id: "a/b", label: "", provider: "nvidia", note: "" }, messages: [], conn: migrateConnections(null) })) void _; };
       await assert.rejects(run(), (e: unknown) => e instanceof UsageLimitError && /limit for messages this minute/.test((e as Error).message));
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  test("with accounts on, every key-spending route needs a signed-in user, limited per account", async () => {
+    const signedIn = async () => "user-1";
+    const nobody = async () => null;
+    const refused = (await protect(req(), "chat", { accounts: true, userId: nobody }))!;
+    assert.equal(refused.status, 401);
+    assert.equal(refused.headers.get("x-devspace-auth"), "signin");
+    assert.match(await refused.text(), /Sign in to use DevSpace/);
+    assert.equal(await protect(req(), "chat", { accounts: true, userId: signedIn }), null);
+    for (let i = 1; i < LIMITS.chat[0].max; i++) await protect(req({ "x-forwarded-for": `10.0.0.${i}` }), "chat", { accounts: true, userId: signedIn, now: 0 });
+    assert.equal((await protect(req({ "x-forwarded-for": "10.9.9.9" }), "chat", { accounts: true, userId: signedIn, now: 0 }))?.status, 429, "changing address doesn't reset an account's allowance");
+    assert.equal(await protect(req(), "chat", { accounts: true, userId: async () => "user-2", now: 0 }), null, "another account has its own");
+    assert.equal((await protect(req({ origin: "https://evil.example" }), "chat", { accounts: true, userId: signedIn }))?.status, 403, "the same-site check comes first");
+  });
+
+  test("without accounts (local use) the routes keep working, limited per address", async () => {
+    assert.equal(await protect(req(), "chat", { accounts: false }), null);
+  });
+
+  test("no session cookie, or a forged one, is nobody", async () => {
+    assert.equal(await userIdOf(req()), null, "accounts not configured in tests");
+    assert.equal(await userIdOf(req({ cookie: "sb-x-auth-token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhdHRhY2tlciJ9.c2ln" })), null);
+  });
+
+  test("the chat client asks the user to sign in again instead of blaming the key", async () => {
+    const saved = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("Sign in to use DevSpace.", { status: 401, headers: { "X-DevSpace-Auth": "signin" } })) as typeof fetch;
+    try {
+      const run = async () => { for await (const _ of streamChat({ model: { id: "a/b", label: "", provider: "nvidia", note: "" }, messages: [], conn: migrateConnections(null) })) void _; };
+      await assert.rejects(run(), /Sign in to use DevSpace/);
     } finally {
       globalThis.fetch = saved;
     }

@@ -1,3 +1,6 @@
+import { userIdOf } from "./server-auth";
+import { supabaseConfigured } from "./supabase";
+
 // Server-only protection for the routes that spend DevSpace's own keys: a same-site check and per-caller limits.
 // Callers are told apart by IP until real accounts exist (then by user id). Counts live in this server's memory,
 // so on a host that runs several copies each copy counts on its own: a floor, not a guarantee (a shared store
@@ -81,9 +84,28 @@ function wait(ms: number) {
 export function guard(req: Request, kind: Kind, now = Date.now()): Response | null {
   if (crossSite(req)) return new Response("Requests from other sites are not allowed.", { status: 403 });
   const full = take(kind, callerOf(req), now);
-  if (!full) return null;
+  return full ? limited(kind, full) : null;
+}
+
+function limited(kind: Kind, full: { label: string; retryAfterMs: number }): Response {
   return new Response(
     `You've reached DevSpace's limit for ${NOUN[kind]} this ${full.label}. Try again in ${wait(full.retryAfterMs)}.`,
     { status: 429, headers: { "Retry-After": String(Math.ceil(full.retryAfterMs / 1000)), [LIMIT_HEADER]: kind } },
   );
+}
+
+/** Marks a refusal because nobody is signed in, so clients can ask the user to sign in again. */
+export const AUTH_HEADER = "X-DevSpace-Auth";
+
+/**
+ * The full check for a route that spends DevSpace's keys. With accounts set up (Supabase), the caller must be
+ * signed in and is limited per account; without them (local use), per address as before.
+ */
+export async function protect(req: Request, kind: Kind, o: { now?: number; userId?: (req: Request) => Promise<string | null>; accounts?: boolean } = {}): Promise<Response | null> {
+  if (crossSite(req)) return new Response("Requests from other sites are not allowed.", { status: 403 });
+  if (!(o.accounts ?? supabaseConfigured())) return guard(req, kind, o.now);
+  const id = await (o.userId ?? userIdOf)(req);
+  if (!id) return new Response("Sign in to use DevSpace. If you are signed in, your session may have expired: sign in again.", { status: 401, headers: { [AUTH_HEADER]: "signin" } });
+  const full = take(kind, `user:${id}`, o.now);
+  return full ? limited(kind, full) : null;
 }

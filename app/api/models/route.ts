@@ -1,4 +1,4 @@
-import { crossSite, guard } from "@/lib/guard";
+import { crossSite, protect } from "@/lib/guard";
 import { connection } from "next/server";
 import { BUILTIN_MODELS } from "@/lib/models";
 import { cloudCatalog, cloudKey, configuredClouds, openRouterTwin, tasksOf } from "@/lib/cloud";
@@ -29,7 +29,7 @@ export async function GET(req: Request) {
 
 // Model limits as the provider reports them. Fixed host only; the shared key only for allowlisted models.
 export async function POST(req: Request) {
-  const refused = guard(req, "models");
+  const refused = await protect(req, "models");
   if (refused) return refused;
   const body = await req.json().catch(() => null);
   const { provider, model, apiKey } = body ?? {};

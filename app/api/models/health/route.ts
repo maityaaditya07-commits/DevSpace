@@ -1,4 +1,4 @@
-import { guard } from "@/lib/guard";
+import { protect } from "@/lib/guard";
 import { connection } from "next/server";
 import { BUILTIN_MODELS, GEMMA_MODELS } from "@/lib/models";
 import { cloudById, cloudCatalog, openRouterTwin } from "@/lib/cloud";
@@ -13,7 +13,7 @@ const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat
  */
 export async function GET(req: Request) {
   await connection();
-  const refused = guard(req, "health");
+  const refused = await protect(req, "health");
   if (refused) return refused;
   const nvidiaKey = serverNvidiaKey();
   const geminiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
