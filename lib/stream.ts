@@ -134,19 +134,80 @@ export function scrubMessages(messages: ApiMsg[], conn: Connections): ApiMsg[] {
  * Yields text chunks. Ollama and your own endpoints are called from the browser (your keys never pass through the
  * server); Gemini and NVIDIA go through /api/chat, where NVIDIA always uses the server's key.
  */
+/** How many times a reply cut off partway is continued from where it stopped. */
+export const RESUME_LIMIT = 3;
+export const RESUME_PROMPT =
+  "Your previous reply was cut off by a connection problem. Continue it exactly where it stopped, starting with the very next character. Do not repeat anything already written, do not restart, and do not mention the interruption.";
+const DROPPED_TEXT = "stopped sending partway through the reply"; // the server's event when the provider stops (lib/sse.ts)
+
+/** A connection problem, not a refusal: a dropped connection, or the provider stopping mid-reply. */
+const isDrop = (e: unknown) => e instanceof NetworkError || (e instanceof ProviderError && e.message.includes(DROPPED_TEXT));
+
+const HOLD = 120;
+const MAX_PARTIAL = 48; // a run without spaces longer than this (a URL, code) is passed on anyway
+
+/** The continuation without the part that repeats the end of what was already written (models sometimes do). */
+export function dropOverlap(before: string, next: string): string {
+  const max = Math.min(before.length, next.length);
+  for (let n = max; n >= 12; n--) {
+    if (before.endsWith(next.slice(0, n))) return next.slice(n);
+  }
+  return next;
+}
+
+/**
+ * Streams a reply, surviving connection problems: a request that fails before any text is sent again, and a reply
+ * cut off partway (a phone that went to the background, a network change, a host's time limit) is continued from
+ * where it stopped, so the caller receives one uninterrupted reply.
+ */
 export async function* streamChat(request: Request) {
-  for (let attempt = 0; ; attempt++) {
-    let yielded = false;
+  let soFar = "";
+  let retries = 0;
+  let resumes = 0;
+  for (;;) {
+    const req = soFar ? { ...request, messages: [...request.messages, { role: "assistant" as const, content: soFar }, { role: "user" as const, content: RESUME_PROMPT }] } : request;
+    let got = false;
+    const resuming = soFar.length > 0;
+    let head = ""; // a continuation's first characters, held until any repeat of the earlier text is trimmed
+    let trimmed = !resuming;
+    let partial = ""; // the word still being written: held back until it ends (dropped if the connection drops)
     try {
-      for await (const chunk of attemptStream(request)) {
-        yielded = true;
-        yield chunk;
+      for await (const chunk of attemptStream(req)) {
+        got = true;
+        let out = chunk;
+        if (!trimmed) {
+          head += chunk;
+          if (head.length < HOLD) continue;
+          out = dropOverlap(soFar, head);
+          trimmed = true;
+        }
+        // Only whole words are passed on, so a cut lands between words and a continuation joins cleanly.
+        const text = partial + out;
+        const cut = Math.max(text.lastIndexOf(" "), text.lastIndexOf("\n"), text.lastIndexOf("\t"));
+        const ready = text.length - cut - 1 > MAX_PARTIAL ? text : text.slice(0, cut + 1);
+        partial = text.slice(ready.length);
+        soFar += ready;
+        if (ready) yield ready;
       }
+      const rest = partial + (!trimmed && head ? dropOverlap(soFar, head) : "");
+      soFar += rest;
+      if (rest) yield rest;
       return;
     } catch (e) {
-      // Only a dropped connection before any text is sent again; once text arrived, a retry would repeat it.
-      if (request.signal?.aborted || yielded || !(e instanceof NetworkError) || attempt >= NETWORK_RETRIES) throw e;
-      await waitToRetry(attempt, request.signal);
+      if (request.signal?.aborted || !isDrop(e)) {
+        if (partial) yield partial; // not resumable: show everything that arrived
+        throw e;
+      }
+      if (got || (soFar && retries >= NETWORK_RETRIES)) {
+        // Text arrived in this try: continue from it (a fresh request also gets a fresh server time limit).
+        if (resumes >= RESUME_LIMIT) throw e;
+        resumes++;
+        retries = 0;
+        await waitToRetry(0, request.signal);
+        continue;
+      }
+      if (retries >= NETWORK_RETRIES) throw e;
+      await waitToRetry(retries++, request.signal);
     }
   }
 }
