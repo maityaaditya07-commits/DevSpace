@@ -6,7 +6,7 @@ import { supabaseConfigured } from "./supabase";
 // so on a host that runs several copies each copy counts on its own: a floor, not a guarantee (a shared store
 // such as the database replaces this when accounts arrive).
 
-export type Kind = "chat" | "image" | "speech" | "video" | "transcribe" | "search" | "read" | "models" | "health";
+export type Kind = "chat" | "image" | "speech" | "video" | "transcribe" | "extract" | "search" | "read" | "models" | "health";
 type Window = { ms: number; max: number; label: string };
 
 const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
@@ -19,6 +19,7 @@ export const LIMITS: Record<Kind, Window[]> = {
   speech: [w(MIN, 5, "minute"), w(DAY, 80, "day")],
   video: [w(HOUR, 3, "hour"), w(DAY, 8, "day")],
   transcribe: [w(MIN, 10, "minute"), w(DAY, 200, "day")],
+  extract: [w(MIN, 6, "minute"), w(DAY, 100, "day")],
   search: [w(MIN, 10, "minute"), w(DAY, 200, "day")],
   read: [w(MIN, 20, "minute"), w(DAY, 400, "day")],
   models: [w(MIN, 30, "minute")],
@@ -71,7 +72,7 @@ export function take(kind: Kind, caller: string, now = Date.now()): { label: str
 
 export const resetGuard = () => hits.clear();
 
-const NOUN: Record<Kind, string> = { chat: "messages", image: "images", speech: "speech", video: "videos", transcribe: "dictation", search: "web searches", read: "page reads", models: "model lists", health: "model checks" };
+const NOUN: Record<Kind, string> = { chat: "messages", image: "images", speech: "speech", video: "videos", transcribe: "dictation", extract: "file reads", search: "web searches", read: "page reads", models: "model lists", health: "model checks" };
 
 function wait(ms: number) {
   const m = Math.ceil(ms / MIN);

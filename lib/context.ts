@@ -4,6 +4,10 @@ import { MEMORY_PROTOCOL, memoryContext, type Memory } from "./memory-core";
 import { POWER_PROMPT, type Power } from "./models";
 import type { Project } from "./projects";
 
+/** How replies should read: shown as rendered Markdown with KaTeX math. */
+export const STYLE_PROMPT =
+  "Write clear, well-organized answers. Lead with the direct answer, then explain. Use short paragraphs, headings only when the answer has several parts, and bullet or numbered lists for steps and options; use a table for comparisons. Bold only a few key terms. Write math in LaTeX: $...$ inline and $$...$$ on its own line for display equations (never put a formula in a code block or leave it as plain text). Keep code in fenced blocks with a language. Do not repeat the question or pad with filler.";
+
 /** `memories` are the ones already selected for this conversation (see selectMemories); `useMemory` is false when off or incognito. */
 type Options = { memories: Memory[]; useMemory: boolean; project?: Project; web: string; power: Power; incognito: boolean };
 
@@ -11,6 +15,7 @@ type Options = { memories: Memory[]; useMemory: boolean; project?: Project; web:
 export function chatSystem({ memories, useMemory, project, web, power, incognito }: Options): string {
   const parts = [
     `You are ${APP_NAME}'s assistant. Be helpful, honest and clear. Use markdown for structure and fenced code blocks for code.`,
+    STYLE_PROMPT,
     POWER_PROMPT[power],
     ARTIFACT_PROMPT,
   ];

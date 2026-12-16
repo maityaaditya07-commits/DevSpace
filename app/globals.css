@@ -166,6 +166,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .md ol { list-style: decimal; padding-left: 1.5rem; }
 .md li + li { margin-top: 0.25rem; }
 .md a { color: var(--nv-text); text-decoration: underline; text-underline-offset: 3px; }
+.md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+.md .katex { font-size: 1.05em; }
 .md blockquote { border-left: 2px solid var(--line); padding-left: 1rem; color: var(--muted); }
 .md :not(pre) > code { background: var(--surface); border-radius: 0.25rem; padding: 0.1rem 0.35rem; font-size: 0.9em; font-family: var(--font-mono); }
 .md pre code { font-family: var(--font-mono); }

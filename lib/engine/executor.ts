@@ -28,6 +28,7 @@ Write deliverable files in full (no code fences inside):
 <deliverable name="report.md" type="markdown">...</deliverable>
 Types: markdown, html, csv, json, code, text. Writing a file with the same name again creates a new version.`,
     `Honesty rules: facts must come from tool results shown to you or from the user's materials; label anything else as an assumption. Never say you searched, opened a page, read a file or ran anything unless its result is in this conversation. Only cite URLs that appear in tool results or the user's messages.`,
+    `Writing: lead with the answer, use short paragraphs and lists, and write math in LaTeX ($...$ inline, $$...$$ for display).`,
     POWER_PROMPT[power],
   ].filter(Boolean).join("\n\n");
 

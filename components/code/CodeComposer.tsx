@@ -19,16 +19,20 @@ type Props = {
   focusFile: string | null;
   onFocusFile: (path: string | null) => void;
   placeholder?: string;
+  /** Adds picked files or a folder to the project (browser sessions); absent where uploads don't apply. */
+  onUpload?: (files: File[]) => void;
 };
 
 const ICON: Record<string, "list" | "rewind" | "pencil" | "sliders" | "layers"> = { plan: "list", auto: "rewind", autonomous: "rewind", balanced: "sliders", sandboxed: "layers", ask: "pencil" };
 
 /** CLI-style prompt box: slash commands, @file mentions, permission modes (Shift+Tab cycles them). */
-export default function CodeComposer({ value, onChange, onSubmit, onStop, busy, mode, onMode, modes = PERMISSION_MODES, paths, focusFile, onFocusFile, placeholder = "Ask DevSpace Code…" }: Props) {
+export default function CodeComposer({ value, onChange, onSubmit, onStop, busy, mode, onMode, modes = PERMISSION_MODES, paths, focusFile, onFocusFile, placeholder = "Ask DevSpace Code…", onUpload }: Props) {
   const nextMode = (m: string) => modes[(modes.findIndex((x) => x.id === m) + 1) % modes.length].id;
   const ref = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
   const [sel, setSel] = useState(0);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const folderPicker = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const el = ref.current;
@@ -111,6 +115,26 @@ export default function CodeComposer({ value, onChange, onSubmit, onStop, busy, 
         </div>
 
         <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2.5 pt-1">
+          {onUpload && (
+            <Popover
+              up
+              className="w-60"
+              trigger={({ toggle }) => (
+                <button onClick={toggle} aria-label="Add files or a folder to the project" title="Add files or a folder to the project" className="grid size-8 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-fg">
+                  <Icon name="plus" className="size-4" />
+                </button>
+              )}
+            >
+              {(close) => (
+                <div>
+                  <button onClick={() => { close(); filePicker.current?.click(); }} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-surface"><Icon name="file" className="size-4 text-muted" /> Upload files</button>
+                  <button onClick={() => { close(); folderPicker.current?.click(); }} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-surface"><Icon name="folder" className="size-4 text-muted" /> Upload a folder</button>
+                </div>
+              )}
+            </Popover>
+          )}
+          {onUpload && <input ref={filePicker} type="file" multiple hidden onChange={(e) => { onUpload(Array.from(e.target.files ?? [])); e.target.value = ""; }} />}
+          {onUpload && <input ref={folderPicker} type="file" multiple hidden {...({ webkitdirectory: "" } as object)} onChange={(e) => { onUpload(Array.from(e.target.files ?? [])); e.target.value = ""; }} />}
           <button
             onClick={() => onMode(nextMode(mode))}
             title={`${active.hint}. Shift+Tab to change.`}

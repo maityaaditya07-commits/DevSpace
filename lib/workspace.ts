@@ -284,7 +284,7 @@ const TEXT_EXT = /\.(js|jsx|ts|tsx|mjs|json|md|txt|html|htm|css|scss|py|java|c|h
 const SKIP = /(^|\/)(node_modules|\.git|\.next|dist|build|__pycache__|\.venv|coverage)\//;
 
 /** Reads a picked folder (text files only, with sensible limits) into a project. */
-export async function importFolder(list: FileList): Promise<{ title: string; files: Files; skipped: number }> {
+export async function importFolder(list: FileList | File[]): Promise<{ title: string; files: Files; skipped: number }> {
   const files: Files = {};
   let skipped = 0;
   let total = 0;

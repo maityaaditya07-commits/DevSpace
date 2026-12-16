@@ -1,7 +1,8 @@
 "use client";
 import { memo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { linkComponent, MD_PLUGINS } from "@/lib/markdown";
+import "katex/dist/katex.min.css";
+import { linkComponent, MD_PLUGINS, MD_REHYPE, prepareMath } from "@/lib/markdown";
 import { Icon } from "@/components/Icons";
 import { Mark } from "@/components/Logo";
 import type { User } from "@/lib/auth";
@@ -36,8 +37,8 @@ export function CodeBlock({ children }: { children?: React.ReactNode }) {
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md md-serif">
-      <ReactMarkdown remarkPlugins={PLUGINS} components={MD_COMPONENTS}>
-        {text}
+      <ReactMarkdown remarkPlugins={PLUGINS} rehypePlugins={MD_REHYPE} components={MD_COMPONENTS}>
+        {prepareMath(text)}
       </ReactMarkdown>
     </div>
   );
