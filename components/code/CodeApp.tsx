@@ -182,6 +182,7 @@ function CodeBody() {
   const [termCmd, setTermCmd] = useState<{ cmd: string; seq: number } | null>(null); // ask the IDE to open a file
   const [term, setTerm] = useState<TermLine[]>([]);
   const [cwd, setCwd] = useState("");
+  const [previewHiddenFor, setPreviewHiddenFor] = useState<string | null>(null); // the session whose side preview was closed
   const abort = useRef<AbortController | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -197,6 +198,9 @@ function CodeBody() {
   const memoryPaths = useMemo(() => Object.keys(files).sort(), [files]);
   const paths = local ? localPaths : memoryPaths;
   const active = local ? openFile : openFile && openFile in files ? openFile : (paths[0] ?? null);
+  // The side preview opens by itself once a browser session has an index.html; closing it holds for that session.
+  const canPreview = !local && "index.html" in files;
+  const sidePreview = canPreview && !!activeId && previewHiddenFor !== activeId;
   const localProblem = local && !client ? `This session is the folder ${local.path}. ${OFFLINE}` : "";
   const [rootInfo, setRootInfo] = useState<RootInfo | null>(null);
   const [sandboxAsk, setSandboxAsk] = useState(false);
@@ -812,13 +816,27 @@ function CodeBody() {
     </div>
   );
   // Code keeps its prompt bar at the bottom from the start (Chat and Cowork start centered).
-  const page = (
-    <div className="flex min-h-0 flex-1 flex-col">
+  const main = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {hasMessages ? transcript : <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4">{hero}</div>}
       {ide && !wide && <p role="status" className="mx-auto mb-2 w-full max-w-3xl px-4 text-center text-sm text-muted">The IDE needs a window at least 700 pixels wide. Widen the window to open it.</p>}
       <div className={`mx-auto w-full px-4 pb-4 ${width}`}>{composer}{hasMessages && footer}</div>
     </div>
   );
+  // On wide screens the result shows beside the conversation and updates as the agent writes files.
+  const page = sidePreview ? (
+    <div className="flex min-h-0 flex-1">
+      {main}
+      <aside aria-label="Preview" className="fade-in hidden min-h-0 w-[45%] max-w-[720px] shrink-0 flex-col border-l border-line lg:flex">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+          <Icon name="eye" className="size-4 text-muted" />
+          <p className="flex-1 text-sm font-medium">Preview{busy && <span className="ml-2 text-xs font-normal text-faint">updating as files change</span>}</p>
+          <button onClick={() => setPreviewHiddenFor(activeId)} aria-label="Close preview" title="Close preview" className="text-muted hover:text-fg"><Icon name="x" className="size-4" /></button>
+        </div>
+        <Preview files={files} />
+      </aside>
+    </div>
+  ) : main;
   /** Opens the IDE. Without a session there is nothing to show, so a blank one is created first. */
   const openIde = () => {
     if (!ide && !ws) createWorkspace("Untitled");
@@ -827,6 +845,11 @@ function CodeBody() {
 
   const topbar = (
     <TopbarRight>
+      {canPreview && !ide && (
+        <button onClick={() => setPreviewHiddenFor(sidePreview ? activeId : null)} aria-pressed={sidePreview} title={sidePreview ? "Hide the preview" : "Show the preview beside the chat"} className={`hidden h-9 items-center gap-2 rounded-lg border px-3 text-sm transition-colors lg:flex ${sidePreview ? "border-nv text-nv-text" : "border-line text-muted hover:text-fg"}`}>
+          <Icon name="eye" className="size-4" /> Preview
+        </button>
+      )}
       <button onClick={openIde} aria-pressed={ide} title={ide ? "Back to the agent view" : "Switch to the full IDE"} className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-sm transition-colors ${ide ? "border-nv text-nv-text" : "border-line text-muted hover:text-fg"}`}>
         <Icon name="ide" className="size-4" /> <span className="hidden sm:inline">{ide ? "Exit IDE" : "Switch to IDE"}</span>
       </button>
