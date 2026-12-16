@@ -1,3 +1,4 @@
+import { guard } from "@/lib/guard";
 import { connection } from "next/server";
 import { BUILTIN_MODELS, GEMMA_MODELS } from "@/lib/models";
 import { cloudById, cloudCatalog, openRouterTwin } from "@/lib/cloud";
@@ -10,8 +11,10 @@ const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat
  * answer is kept for 30 minutes, so opening the app many times costs no more. Fixed hosts and the server's own
  * keys only; the keys never leave the server. Your own connections are checked in your browser instead.
  */
-export async function GET() {
+export async function GET(req: Request) {
   await connection();
+  const refused = guard(req, "health");
+  if (refused) return refused;
   const nvidiaKey = serverNvidiaKey();
   const geminiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
   const jobs: { id: string; url: string; key: string }[] = [];

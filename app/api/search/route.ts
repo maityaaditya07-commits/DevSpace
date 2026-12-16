@@ -1,7 +1,10 @@
+import { guard } from "@/lib/guard";
 const strip = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#039;/g, "'");
 
 // Web search for Chat. Uses Tavily when TAVILY_API_KEY is set (free tier available), otherwise Wikipedia.
 export async function GET(req: Request) {
+  const refused = guard(req, "search");
+  if (refused) return refused;
   const q = new URL(req.url).searchParams.get("q")?.trim().slice(0, 300);
   if (!q) return Response.json({ results: [] });
 

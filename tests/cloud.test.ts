@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { POST } from "../app/api/chat/route";
-import { CLOUD, cloudBase, cloudById, cloudChatModels, configuredClouds, openRouterTwin, resetCloudCache } from "../lib/cloud";
+import { CLOUD, cloudBase, cloudById, cloudCatalog, cloudChatModels, configuredClouds, openRouterTwin, resetCloudCache } from "../lib/cloud";
 import { DEFAULT_TIERS, type Model } from "../lib/models";
 import { resetNvidiaCache } from "../lib/nvidia";
 import { DEFAULT_ROUTING, route, tierOf } from "../lib/routing";
@@ -18,11 +18,35 @@ describe("cloud providers", () => {
     assert.deepEqual(configuredClouds({ GROQ_API_KEY: "gsk", MISTRAL_API_KEY: " " }).map((p) => p.id), ["groq"], "blank keys don't count");
   });
 
+  test("Hugging Face's billed chat models aren't offered; Groq's speech models aren't chat models", () => {
+    assert.equal(cloudById("huggingface"), null);
+    assert.deepEqual(cloudChatModels(cloudById("groq")!, { data: [{ id: "openai/gpt-oss-120b" }, { id: "canopylabs/orpheus-v1-english" }, { id: "playai-tts" }, { id: "whisper-large-v3" }] }).map((m) => m.id), ["openai/gpt-oss-120b"]);
+  });
+
+  test("Z.ai: an account with no free allowance offers nothing (checked once, then cached)", async () => {
+    resetCloudCache();
+    const zai = cloudById("zai")!;
+    let probes = 0;
+    const fetcher = (async (url: RequestInfo | URL) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "glm-5.3-flash" }] });
+      probes++;
+      return new Response('{"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}', { status: 429 });
+    }) as typeof fetch;
+    assert.deepEqual(await cloudCatalog(zai, "k", { fetcher, now: () => 0 }), []);
+    assert.deepEqual(await cloudCatalog(zai, "k", { fetcher, now: () => 1000 }), []);
+    assert.equal(probes, 1, "cached for an hour");
+    resetCloudCache();
+    const ok = (async (url: RequestInfo | URL) => (String(url).endsWith("/models") ? Response.json({ data: [{ id: "glm-5.3-flash" }] }) : new Response('{"error":{"message":"overloaded"}}', { status: 429 }))) as typeof fetch;
+    assert.deepEqual((await cloudCatalog(zai, "k", { fetcher: ok, now: () => 0 })).map((m) => m.id), ["glm-5.3-flash"], "only the no-allowance answer hides it");
+  });
+
   test("free only: no paid-only host is offered, and OpenRouter offers only its free models", () => {
     for (const paid of ["together", "fireworks", "deepinfra", "deepseek"]) assert.equal(cloudById(paid), null, `${paid} is paid-only`);
     const or = cloudById("openrouter")!;
     assert.deepEqual(cloudChatModels(or, { data: OR_IDS.map((id) => ({ id, context_length: 262144 })) }).map((m) => m.id), ["meta/llama-4:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3.5-lightning:free"]);
-    assert.deepEqual(cloudChatModels(cloudById("zai")!, { data: [{ id: "glm-4.7-flash" }, { id: "glm-5" }] }).map((m) => m.id), ["glm-4.7-flash"], "Z.ai: its free Flash models");
+    assert.deepEqual(cloudChatModels(cloudById("zai")!, { data: [{ id: "glm-4.7-flash" }, { id: "glm-5.3-flashx" }, { id: "glm-5" }] }).map((m) => m.id), ["glm-4.7-flash"], "Z.ai: its free Flash models, not the paid FlashX");
+    assert.deepEqual(cloudChatModels(cloudById("cohere")!, { data: [{ id: "command-a" }, { id: "cohere-transcribe-2.0" }] }).map((m) => m.id), ["command-a"], "speech models are not chat models");
+    assert.deepEqual(cloudChatModels(or, { data: [{ id: "x/toolcall-fast:free" }, { id: "x/chat:free" }] }).map((m) => m.id), ["x/chat:free"], "tool-call-only models can't chat");
     assert.deepEqual(cloudChatModels(cloudById("groq")!, [{ id: "a/chat", type: "chat" }, { id: "a/embed-x", type: "embedding" }, { id: "b/img", type: "image" }, { id: "bad id!" }]).map((m) => m.id), ["a/chat"], "bare arrays and model types");
     assert.equal(cloudChatModels(cloudById("groq")!, { data: [{ id: "llama-3.3-70b-versatile", context_window: 131072 }, { id: "whisper-large-v3" }] })[0].contextTokens, 131072);
   });

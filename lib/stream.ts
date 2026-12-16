@@ -32,6 +32,8 @@ export class RateLimitError extends Error {
     this.retryAfterMs = retryAfterMs;
   }
 }
+/** DevSpace's own per-person limit (lib/guard.ts), not the model's: switching models won't help, so nothing falls back. */
+export class UsageLimitError extends Error {}
 /** The prompt was longer than the model accepts: compress and try again. */
 export class ContextLimitError extends Error {}
 /** The provider failed (5xx) or was unreachable: worth retrying, or trying another model. */
@@ -159,6 +161,7 @@ export async function* streamChat({ model, messages: raw, conn, signal, onUsage,
     if (/DEGRADED/i.test(detail)) report(model, false, "Paused by the provider (degraded)");
     else if (res.status === 404) report(model, false, "Not offered by the provider");
     else if (res.status === 503) report(model, false, "Overloaded right now");
+    if (res.status === 429 && res.headers.has("x-devspace-limit")) throw new UsageLimitError(detail || "You've reached DevSpace's usage limit. Try again later.");
     if (res.status === 401 || res.status === 403) throw new ConnectionError(message);
     if (res.status === 429) throw new RateLimitError(message, retry ? (/^\d+$/.test(retry) ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now()) || null) : null);
     if ((res.status === 400 || res.status === 413) && CONTEXT_ERROR.test(detail)) throw new ContextLimitError(`The conversation is longer than ${model.label} accepts. ${detail}`);

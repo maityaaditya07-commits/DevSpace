@@ -18,7 +18,7 @@ export const serverNvidiaKey = (env: Record<string, string | undefined> = proces
 // The catalog also lists embedding, reranking, safety, speech, vision-only and science models; they can't chat.
 // Also excluded after testing: qubit-calibration models, code-completion base models (StarCoder) and routing
 // classifiers ("decider"), which answer chat requests badly or not at all.
-export const NOT_CHAT = /embed|rerank|retriev|reward|guard|safety|content-?safety|topic-control|pii|clip|ocr|parse|detect|segment|grounding|asr|tts|riva|whisper|canary|parakeet|audio|diffusion|flux|sdxl|stable-|cosmos|fourcastnet|esm\d|alphafold|molmim|genmol|diffdock|deplot|paddle|vista|vila|neva|kosmos|fuyu|paligemma|streampetr|bevformer|sparsedrive|usdcode|usdsearch|corrdiff|nemoretriever|nv-embed|bge-|e5-|arctic-embed|snowflake|calibration|starcoder|decider/i;
+export const NOT_CHAT = /embed|rerank|retriev|reward|guard|safety|content-?safety|topic-control|pii|clip|ocr|parse|detect|segment|grounding|asr|tts|riva|whisper|canary|parakeet|audio|diffusion|flux|sdxl|stable-|cosmos|fourcastnet|esm\d|alphafold|molmim|genmol|diffdock|deplot|paddle|vista|vila|neva|kosmos|fuyu|paligemma|streampetr|bevformer|sparsedrive|usdcode|usdsearch|corrdiff|nemoretriever|nv-embed|bge-|e5-|arctic-embed|snowflake|calibration|starcoder|decider|transcribe|toolcall|orpheus|playai/i;
 export const MODEL_ID = /^[\w.-]+\/[\w.:-]+$/;
 /** Other providers' ids: with or without an owner ("llama-3.3-70b-versatile", "org/model:variant"). */
 export const MODEL_ID_LOOSE = /^[\w.@+-]+(\/[\w.:@+-]+){0,2}$/;
