@@ -1,5 +1,6 @@
+import { protect } from "@/lib/guard";
 import { BUILTIN_MODELS, GEMMA_MODELS } from "@/lib/models";
-import { cloudBase, cloudById, cloudCatalog, cloudKey, openRouterTwin } from "@/lib/cloud";
+import { cloudBase, cloudById, cloudCatalog, cloudEnabled, cloudKey, openRouterTwin } from "@/lib/cloud";
 import { MODEL_ID_LOOSE, nvidiaBase, nvidiaCatalog, redactAccount, serverNvidiaKey } from "@/lib/nvidia";
 
 // Fixed hosts only: this route never fetches a URL chosen by the client. NVIDIA's can be changed by the server's
@@ -8,8 +9,10 @@ const endpoint = (provider: "gemini" | "nvidia") =>
   provider === "gemini" ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" : `${nvidiaBase()}/chat/completions`;
 
 export async function POST(req: Request) {
+  const refused = await protect(req, "chat");
+  if (refused) return refused;
   const body = await req.json().catch(() => null);
-  const { provider, model, messages, apiKey, cloud } = body ?? {};
+  const { provider, model, messages, apiKey, cloud, power } = body ?? {};
 
   if ((provider !== "gemini" && provider !== "nvidia" && provider !== "cloud") || typeof model !== "string" || !Array.isArray(messages)) {
     return new Response("Bad request", { status: 400 });
@@ -28,6 +31,7 @@ export async function POST(req: Request) {
   if (provider === "cloud") {
     if (!cloudP || !MODEL_ID_LOOSE.test(model)) return new Response("Bad request", { status: 400 });
     const ck = cloudKey(cloudP);
+    if (!cloudEnabled(cloudP)) return new Response(`${cloudP.name} is switched off on this server`, { status: 403 });
     if (!ck || !cloudBase(cloudP)) return new Response(`${cloudP.name} isn't set up on this server`, { status: 401 });
     const listed = await cloudCatalog(cloudP, ck);
     if (listed.length && !listed.some((m) => m.id === model)) return new Response("Model not allowed", { status: 400 });
@@ -53,17 +57,24 @@ export async function POST(req: Request) {
   let upstream!: Response;
   let via = "";
   let target = { url: cloudP ? `${cloudBase(cloudP)}/chat/completions` : endpoint(provider as "gemini" | "nvidia"), key, model };
+  // The power level as the model's own reasoning control, where one is known to work (measured: gpt-oss thinks
+  // ~3.5x longer on "high" than "low"). Elsewhere the power level works through the system prompt only.
+  let effort = typeof power === "string" ? reasoningEffort(target.model, power) : null;
   const send = (usage: boolean) =>
     fetch(target.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${target.key}` },
       // include_usage: the provider's own token counts arrive in the last chunk (never estimated by DevSpace)
-      body: JSON.stringify({ model: target.model, messages, stream: true, ...(usage ? { stream_options: { include_usage: true } } : {}) }),
+      body: JSON.stringify({ model: target.model, messages, stream: true, ...(usage ? { stream_options: { include_usage: true } } : {}), ...(effort ? { reasoning_effort: effort } : {}) }),
       signal: req.signal, // stop generating (and spending quota) when the user presses Stop or leaves
     });
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       upstream = await send(true);
+      if (upstream.status === 400 && effort && /reasoning/i.test(await upstream.clone().text().catch(() => ""))) {
+        effort = null; // this host doesn't take it: the power level still applies through the prompt
+        upstream = await send(true);
+      }
       if (upstream.status === 400 && /stream_options|include_usage/i.test(await upstream.clone().text().catch(() => ""))) {
         upstream = await send(false);
       }
@@ -122,4 +133,10 @@ export async function POST(req: Request) {
       ...(upstream.headers.get("Retry-After") ? { "Retry-After": upstream.headers.get("Retry-After")! } : {}),
     },
   });
+}
+
+/** A model's own reasoning-effort setting for a power level, or null where none is known to work. */
+export function reasoningEffort(model: string, power: string): "low" | "medium" | "high" | null {
+  if (!/gpt-oss/i.test(model)) return null;
+  return power === "low" ? "low" : power === "medium" ? "medium" : power === "high" || power === "max" ? "high" : null;
 }

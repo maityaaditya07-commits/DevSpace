@@ -1,8 +1,11 @@
+import { protect } from "@/lib/guard";
 import { MediaError } from "@/lib/media";
 import { MAX_AUDIO_BYTES, transcribe } from "@/lib/transcribe";
 
 /** Speech-to-text: the request body is the recording itself (its Content-Type says the format). */
 export async function POST(req: Request) {
+  const refused = await protect(req, "transcribe");
+  if (refused) return refused;
   const type = req.headers.get("content-type") ?? "";
   const declared = Number(req.headers.get("content-length") ?? 0);
   if (declared > MAX_AUDIO_BYTES) return new Response("The recording is too long. Keep it under about 8 minutes.", { status: 413 });
