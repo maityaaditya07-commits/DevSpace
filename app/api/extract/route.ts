@@ -2,6 +2,8 @@ import { protect } from "@/lib/guard";
 import { MediaError } from "@/lib/media";
 import { extract, MAX_UPLOAD_BYTES } from "@/lib/extract";
 
+export const maxDuration = 120; // a PDF or video can take a while to read
+
 /** Reads a PDF, video or audio attachment into text. The body is the file itself (its Content-Type says the format). */
 export async function POST(req: Request) {
   const refused = await protect(req, "extract");

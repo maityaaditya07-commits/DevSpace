@@ -2,6 +2,11 @@ import { protect } from "@/lib/guard";
 import { BUILTIN_MODELS, GEMMA_MODELS } from "@/lib/models";
 import { cloudBase, cloudById, cloudCatalog, cloudEnabled, cloudKey, openRouterTwin } from "@/lib/cloud";
 import { MODEL_ID_LOOSE, nvidiaBase, nvidiaCatalog, redactAccount, serverNvidiaKey } from "@/lib/nvidia";
+import { resilientStream } from "@/lib/sse";
+
+/** Long replies from thinking models can take minutes; 300 s is the most Vercel's free plan allows. */
+export const maxDuration = 300;
+const FIRST_RESPONSE_MS = 75_000;
 
 // Fixed hosts only: this route never fetches a URL chosen by the client. NVIDIA's can be changed by the server's
 // own configuration (NVIDIA_BASE_URL, for a self-hosted NIM), never by a request.
@@ -60,13 +65,27 @@ export async function POST(req: Request) {
   // The power level as the model's own reasoning control, where one is known to work (measured: gpt-oss thinks
   // ~3.5x longer on "high" than "low"). Elsewhere the power level works through the system prompt only.
   let effort = typeof power === "string" ? reasoningEffort(target.model, power) : null;
-  const send = (usage: boolean) =>
+  // A provider that hasn't started answering after this long is treated as down, so the request can move on to a
+  // fallback instead of hanging until the platform's time limit. Only the wait for headers is capped, never the reply.
+  const send = async (usage: boolean) => {
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    req.signal.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(stop, FIRST_RESPONSE_MS);
+    try {
+      return await sendOnce(usage, ctl.signal);
+    } finally {
+      clearTimeout(timer);
+      req.signal.removeEventListener("abort", stop);
+    }
+  };
+  const sendOnce = (usage: boolean, signal: AbortSignal) =>
     fetch(target.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${target.key}` },
       // include_usage: the provider's own token counts arrive in the last chunk (never estimated by DevSpace)
       body: JSON.stringify({ model: target.model, messages, stream: true, ...(usage ? { stream_options: { include_usage: true } } : {}), ...(effort ? { reasoning_effort: effort } : {}) }),
-      signal: req.signal, // stop generating (and spending quota) when the user presses Stop or leaves
+      signal, // stop generating (and spending quota) when the user presses Stop or leaves
     });
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -124,7 +143,7 @@ export async function POST(req: Request) {
       },
     });
   }
-  return new Response(upstream.body, {
+  return new Response(upstream.ok && upstream.body ? resilientStream(upstream.body) : upstream.body, {
     status: upstream.status,
     headers: {
       "Content-Type": upstream.ok ? "text/event-stream" : (upstream.headers.get("Content-Type") ?? "text/plain"),
