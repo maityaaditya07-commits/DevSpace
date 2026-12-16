@@ -10,6 +10,12 @@ export const totalTokens = (ms: ApiMsg[]) => ms.reduce((n, m) => n + messageToke
 /** When the limit is unknown DevSpace stays well under common limits, rather than assuming a large one. */
 export const UNKNOWN_BUDGET = 24_000;
 
+/**
+ * For a direct answer with an unknown limit, the whole prompt is tried first, up to this many tokens; only if the
+ * provider then says it is too long is it fitted to UNKNOWN_BUDGET. No limit is assumed: the provider's answer decides.
+ */
+export const TRY_FIRST_BUDGET = 120_000;
+
 /** Tokens the prompt may use: 70% of a known context (leaving room for the reply), else a conservative default. */
 export function budgetFor(caps: Capabilities | undefined): { tokens: number; known: boolean } {
   const ctx = caps?.contextTokens;

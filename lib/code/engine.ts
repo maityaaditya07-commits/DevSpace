@@ -21,6 +21,7 @@ import { codeTools, testCommand, type CodeToolHost } from "./tools";
 import { excludeFs } from "./project";
 import { agentWrote } from "./history";
 import { diffLines } from "../diff";
+import { joinChunk } from "../restart";
 
 export type ExecStatus = "ok" | "error" | "applied" | "proposed" | "blocked" | "skipped";
 export type Execution = {
@@ -88,6 +89,8 @@ export type TurnOptions = {
   system: (files: Files) => string;
   signal: AbortSignal;
   onLive?: (text: string | null) => void;
+  /** The model's reasoning as it arrives (models that think before answering); never part of the reply. */
+  onThinking?: (text: string) => void;
   maxRounds?: number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
@@ -143,7 +146,7 @@ export async function compactSession(host: CodeHost, port: ModelPort, signal: Ab
   const transcript = w.msgs.slice(from, upTo).map((m) => `${m.tool ? "Results" : m.role === "user" ? "User" : "Agent"}: ${shorten(m.content, 4000)}`).join("\n\n");
   let text = "";
   try {
-    for await (const chunk of (port.light ?? port).stream(summaryPrompt(transcript, w.summary?.text), signal)) text += chunk;
+    for await (const chunk of (port.light ?? port).stream(summaryPrompt(transcript, w.summary?.text), signal)) text = joinChunk(text, chunk);
   } catch {
     return false;
   }
@@ -196,8 +199,8 @@ export async function runCodeTurn(o: TurnOptions): Promise<TurnResult> {
       reply = "";
       try {
         o.onLive?.("");
-        for await (const chunk of port.stream(fitMessages(view(), budget).messages, signal)) {
-          reply += chunk;
+        for await (const chunk of port.stream(fitMessages(view(), budget).messages, signal, { onThinking: o.onThinking })) {
+          reply = joinChunk(reply, chunk);
           o.onLive?.(reply);
         }
         break;

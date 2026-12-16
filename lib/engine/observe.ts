@@ -12,19 +12,21 @@ const TYPES: DeliverableType[] = ["markdown", "html", "csv", "json", "code", "te
 /** Splits a step reply into tool calls, the step result and deliverable files. Tolerates a cut-off reply. */
 export function parseStepReply(text: string): StepReply {
   const deliverables: RawDeliverable[] = [];
-  const open = /<deliverable\s+([^>]*)>/gi;
+  // <create_document name=...> is accepted too: models often write the create_document tool as a bare tag.
+  const open = /<(deliverable|create_document)\s+([^>]*)>/gi;
   let rest = "";
   let pos = 0;
   for (let m = open.exec(text); m; m = open.exec(text)) {
     rest += text.slice(pos, m.index);
-    const attr = (n: string) => new RegExp(`${n}=["']([^"']*)["']`, "i").exec(m[1])?.[1];
-    const end = text.indexOf("</deliverable>", open.lastIndex);
+    const attr = (n: string) => new RegExp(`${n}=["']([^"']*)["']`, "i").exec(m[2])?.[1];
+    const closing = `</${m[1].toLowerCase()}>`;
+    const end = text.toLowerCase().indexOf(closing, open.lastIndex);
     let body = text.slice(open.lastIndex, end === -1 ? undefined : end).replace(/^\r?\n/, "");
     const fenced = /^```[\w-]*\r?\n([\s\S]*?)\r?\n?```\s*$/.exec(body);
     if (fenced) body = fenced[1];
     const type = attr("type") as DeliverableType | undefined;
     deliverables.push({ name: attr("name") ?? "", type: type && TYPES.includes(type) ? type : guessType(attr("name") ?? ""), content: body.replace(/\r?\n$/, ""), complete: end !== -1 });
-    pos = end === -1 ? text.length : end + "</deliverable>".length;
+    pos = end === -1 ? text.length : end + closing.length;
     open.lastIndex = pos;
   }
   rest += text.slice(pos);

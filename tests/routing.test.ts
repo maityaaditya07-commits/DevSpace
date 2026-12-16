@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { joinChunk } from "../lib/restart";
 import { describe, test } from "node:test";
 import { budgetFor, fitMessages, totalTokens, UNKNOWN_BUDGET } from "../lib/budget";
 import { detectCapabilities } from "../lib/capabilities";
@@ -83,7 +84,7 @@ describe("streams: usage, errors and secrets", () => {
   });
 
   const sse = (lines: string[], status = 200, headers: Record<string, string> = {}) =>
-    new Response(status === 200 ? lines.map((l) => `data: ${l}\n\n`).join("") : lines.join(""), { status, headers });
+    new Response(status === 200 ? [...lines, ...(lines.at(-1) === "[DONE]" ? [] : ["[DONE]"])].map((l) => `data: ${l}\n\n`).join("") : lines.join(""), { status, headers });
   const withFetch = async (fake: (url: string, init: RequestInit) => Response | Promise<Response>, run: () => Promise<void>) => {
     const saved = globalThis.fetch;
     globalThis.fetch = (async (u: RequestInfo | URL, i?: RequestInit) => fake(String(u), i ?? {})) as typeof fetch;
@@ -151,7 +152,7 @@ describe("fallback", () => {
       if (model === superM.id && mode === "ratelimit") return new Response("busy", { status: 429 });
       if (model === superM.id && mode === "auth") return new Response("bad key", { status: 401 });
       if (model === superM.id && mode === "midway") return new Response('data: {"choices":[{"delta":{"content":"half"}}]}\n\ndata: {"error":{"code":503,"message":"The model is overloaded"}}\n\n');
-      return new Response(`data: {"choices":[{"delta":{"content":"from ${model}"}}]}\n\n`);
+      return new Response(`data: {"choices":[{"delta":{"content":"from ${model}"}}]}\n\ndata: [DONE]\n\n`);
     }) as typeof fetch;
     try {
       const switched: string[] = [];
@@ -162,8 +163,70 @@ describe("fallback", () => {
       await assert.rejects(drain(port.stream([{ role: "user", content: "hi" }], new AbortController().signal)), /rejected/);
       mode = "midway";
       calls.length = 0;
-      await assert.rejects(drain(port.stream([{ role: "user", content: "hi" }], new AbortController().signal)), /overloaded/);
-      assert.deepEqual(calls, [superM.id], "an overload after text has arrived does not switch models (the reply would be mixed)");
+      let text = "";
+      for await (const c of port.stream([{ role: "user", content: "hi" }], new AbortController().signal)) text = joinChunk(text, c);
+      assert.equal(text, `from ${ultra.id}`, "an overload after text has arrived: the next model answers again from the start, replacing it");
+      assert.deepEqual(calls, [superM.id, ultra.id]);
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+});
+
+describe("a reply one model cannot finish", () => {
+  const r = (primary: Model, fallbacks: Model[]) => ({ primary, fallbacks, why: "" });
+  const caps = () => ({ contextTokens: null, outputTokens: null, source: null });
+  test("is answered again by the next model from the start, replacing the unfinished text", async () => {
+    const saved = globalThis.fetch;
+    const asked: { model: string; n: number }[] = [];
+    globalThis.fetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { model: string; messages: unknown[] };
+      asked.push({ model: body.model, n: body.messages.length });
+      if (body.model === superM.id) return new Response('data: {"choices":[{"delta":{"content":"class Tree:\\n    pass\\n"},"finish_reason":"content_filter: RECITATION"}]}\n\ndata: [DONE]\n\n');
+      return new Response('data: {"choices":[{"delta":{"content":"class Tree:\\n    def __init__(self):\\n        self.root = None\\n"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    }) as typeof fetch;
+    try {
+      const switched: string[] = [];
+      const port = makePort(r(superM, [ultra]), conn, caps, { onFallback: (a, b) => switched.push(`${a.id}->${b.id}`) })!;
+      let text = "";
+      for await (const c of port.stream([{ role: "user", content: "code" }], new AbortController().signal)) text = joinChunk(text, c);
+      assert.equal(text, "class Tree:\n    def __init__(self):\n        self.root = None\n");
+      assert.deepEqual(switched, [`${superM.id}->${ultra.id}`]);
+      assert.deepEqual(asked.map((a) => a.n), [1, 1], "the next model gets the original request, not a half answer");
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+});
+
+describe("long prompts and unknown context sizes", () => {
+  const r = (primary: Model, fallbacks: Model[]) => ({ primary, fallbacks, why: "" });
+  const drain = async (it: AsyncIterable<string>) => { let s = ""; for await (const c of it) s += c; return s; };
+  const caps = () => ({ contextTokens: null, outputTokens: null, source: null });
+  test("the whole prompt is tried first; only the provider's 'too long' shortens it, and that is reported", async () => {
+    const saved = globalThis.fetch;
+    const sizes: number[] = [];
+    let tooLong = false;
+    globalThis.fetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const size = body.messages.reduce((n, m) => n + m.content.length, 0);
+      sizes.push(size);
+      if (tooLong && size > 200_000) return new Response(JSON.stringify({ error: { message: "This model's maximum context length is 32768 tokens" } }), { status: 400 });
+      return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    }) as typeof fetch;
+    try {
+      const big = "word ".repeat(80_000); // ~100k tokens by DevSpace's estimate, more than the conservative default
+      const trimmed: string[] = [];
+      const port = makePort(r(superM, []), conn, caps, { onTrimmed: (_m, t) => trimmed.push(`${t.shortened}`) })!;
+      assert.equal(await drain(port.stream([{ role: "user", content: big }], new AbortController().signal)), "ok");
+      assert.ok(sizes[0] >= big.length, "sent whole when the provider accepts it");
+      assert.deepEqual(trimmed, []);
+      tooLong = true;
+      sizes.length = 0;
+      assert.equal(await drain(port.stream([{ role: "user", content: big + big + big }], new AbortController().signal)), "ok");
+      assert.equal(sizes.length, 2);
+      assert.ok(sizes[1] < sizes[0], "shortened only after the provider said it was too long");
+      assert.deepEqual(trimmed, ["true"], "and the reader is told");
     } finally {
       globalThis.fetch = saved;
     }

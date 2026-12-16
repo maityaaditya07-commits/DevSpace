@@ -164,8 +164,15 @@ function CodeBody() {
 
   const [live, setLive] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [thinking, setThinking] = useState<{ text: string; since: number } | null>(null); // the model's live reasoning
+  const [clock, setClock] = useState(0); // the time, refreshed once a second while a turn runs (for the waiting time)
   const [running, setRunning] = useState<string | null>(null); // the session whose turn is running (one at a time)
   const busy = running !== null && running === activeId; // this session's view only: another session's run never shows here
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [busy]);
   const [showHistory, setShowHistory] = useState(false);
   const [compared, setComparison] = useState<{ ws: string; index: number; rows: FileDiff[]; note?: string } | null>(null);
   const comparison = compared && compared.ws === activeId ? compared : null; // never shown in another session
@@ -432,7 +439,11 @@ function CodeBody() {
         mode: effective,
         signal: ctrl.signal,
         system: (current) => codeSystem({ mode: effective, power, instructions: brief?.instructions?.text ?? (overview ? overview.instructions : instructionFile(current)), instructionFile: brief?.instructions?.file, files: current, focus, project: overview?.context, folder: folder?.name, brief: brief?.text, inspected: inspectedNote(inspectedFiles(get().msgs), !folder), exclude: hidden }),
-        onProgress: setProgress,
+        onProgress: (p) => {
+          setProgress(p);
+          if (p.phase === "thinking") setThinking({ text: "", since: Date.now() });
+        },
+        onThinking: (t) => setThinking((th) => ({ text: ((th?.text ?? "") + t).slice(-6000), since: th?.since ?? Date.now() })),
         onLive: (t) => {
           if (t === null) {
             cancelAnimationFrame(frame);
@@ -456,6 +467,7 @@ function CodeBody() {
       updateWorkspace(wsId, (w) => ({ ...w, run: undefined }));
       setLive(null);
       setProgress(null);
+      setThinking(null);
       setRunning(null);
       setRev((n) => n + 1);
     }
@@ -770,7 +782,14 @@ function CodeBody() {
             <p role="status" className="text-xs text-faint">
               {progress.round > 0 && `Round ${progress.round} of ${progress.maxRounds} · `}
               {PHASE_LABEL[progress.phase]}{progress.detail ? ` ${progress.detail.length > 60 ? progress.detail.slice(0, 60) + "…" : progress.detail}` : ""}
+              {progress.phase === "thinking" && thinking && clock > thinking.since && ` · ${Math.round((clock - thinking.since) / 1000)}s`}
             </p>
+          )}
+          {busy && progress?.phase === "thinking" && !!thinking?.text && !live?.trim() && (
+            <details open className="rounded-xl border border-line bg-surface px-3 py-2 text-sm text-muted">
+              <summary className="cursor-pointer select-none text-faint">Thinking</summary>
+              <p className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-5">{thinking.text.slice(-2000)}</p>
+            </details>
           )}
           {!busy && ws?.journal?.at(-1)?.kind === "interrupted" && (
             <p role="status" className="rounded-lg bg-surface px-3 py-2 text-sm text-muted">The last run in this session stopped unexpectedly (the page was closed or reloaded). What it did so far is kept above. Press Continue to pick up where it stopped, or Rewind to undo it.</p>
@@ -837,11 +856,11 @@ function CodeBody() {
       <div className={`mx-auto w-full px-4 pb-4 ${width}`}>{composer}{hasMessages && footer}</div>
     </div>
   );
-  // On wide screens the result shows beside the conversation and updates as the agent writes files.
+  // On wide screens (1280 px and up, so the conversation keeps room) the result shows beside it and updates live.
   const page = sidePreview ? (
     <div className="flex min-h-0 flex-1">
       {main}
-      <aside aria-label="Preview" className="fade-in hidden min-h-0 w-[45%] max-w-[720px] shrink-0 flex-col border-l border-line lg:flex">
+      <aside aria-label="Preview" className="fade-in hidden min-h-0 w-[42%] max-w-[720px] shrink-0 flex-col border-l border-line xl:flex">
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
           <Icon name="eye" className="size-4 text-muted" />
           <p className="flex-1 text-sm font-medium">Preview{busy && <span className="ml-2 text-xs font-normal text-faint">updating as files change</span>}</p>
@@ -860,7 +879,7 @@ function CodeBody() {
   const topbar = (
     <TopbarRight>
       {canPreview && !ide && (
-        <button onClick={() => setPreviewHiddenFor(sidePreview ? activeId : null)} aria-pressed={sidePreview} title={sidePreview ? "Hide the preview" : "Show the preview beside the chat"} className={`hidden h-9 items-center gap-2 rounded-lg border px-3 text-sm transition-colors lg:flex ${sidePreview ? "border-nv text-nv-text" : "border-line text-muted hover:text-fg"}`}>
+        <button onClick={() => setPreviewHiddenFor(sidePreview ? activeId : null)} aria-pressed={sidePreview} title={sidePreview ? "Hide the preview" : "Show the preview beside the chat"} className={`hidden h-9 items-center gap-2 rounded-lg border px-3 text-sm transition-colors xl:flex ${sidePreview ? "border-nv text-nv-text" : "border-line text-muted hover:text-fg"}`}>
           <Icon name="eye" className="size-4" /> Preview
         </button>
       )}

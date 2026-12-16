@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   const refused = await protect(req, "chat");
   if (refused) return refused;
   const body = await req.json().catch(() => null);
-  const { provider, model, messages, apiKey, cloud, power } = body ?? {};
+  const { provider, model, messages, apiKey, cloud, power, thinking } = body ?? {};
 
   if ((provider !== "gemini" && provider !== "nvidia" && provider !== "cloud") || typeof model !== "string" || !Array.isArray(messages)) {
     return new Response("Bad request", { status: 400 });
@@ -65,6 +65,10 @@ export async function POST(req: Request) {
   // The power level as the model's own reasoning control, where one is known to work (measured: gpt-oss thinks
   // ~3.5x longer on "high" than "low"). Elsewhere the power level works through the system prompt only.
   let effort = typeof power === "string" ? reasoningEffort(target.model, power) : null;
+  // Nemotron on NVIDIA can think for minutes. Measured on olympiad problems: thinking off answers in ~10 s but
+  // misses hard ones; thinking on solves them in ~95 s. So only Low turns it off, and a client retrying after a
+  // think that ran into the host's time limit asks for it off (`thinking: false`) to answer within the limit.
+  let thinkingOff = typeof power === "string" && !via && nemotronThinkingOff(provider, target.model, power, thinking === false);
   // A provider that hasn't started answering after this long is treated as down, so the request can move on to a
   // fallback instead of hanging until the platform's time limit. Only the wait for headers is capped, never the reply.
   const send = async (usage: boolean) => {
@@ -84,7 +88,7 @@ export async function POST(req: Request) {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${target.key}` },
       // include_usage: the provider's own token counts arrive in the last chunk (never estimated by DevSpace)
-      body: JSON.stringify({ model: target.model, messages, stream: true, ...(usage ? { stream_options: { include_usage: true } } : {}), ...(effort ? { reasoning_effort: effort } : {}) }),
+      body: JSON.stringify({ model: target.model, messages, stream: true, ...(usage ? { stream_options: { include_usage: true } } : {}), ...(effort ? { reasoning_effort: effort } : {}), ...(thinkingOff && target.url.includes("nvidia") ? { chat_template_kwargs: { enable_thinking: false } } : {}), ...(cloudP?.maxOutput && !via ? { max_tokens: cloudP.maxOutput } : {}) }),
       signal, // stop generating (and spending quota) when the user presses Stop or leaves
     });
   try {
@@ -92,6 +96,10 @@ export async function POST(req: Request) {
       upstream = await send(true);
       if (upstream.status === 400 && effort && /reasoning/i.test(await upstream.clone().text().catch(() => ""))) {
         effort = null; // this host doesn't take it: the power level still applies through the prompt
+        upstream = await send(true);
+      }
+      if (upstream.status === 400 && thinkingOff && /chat_template|enable_thinking/i.test(await upstream.clone().text().catch(() => ""))) {
+        thinkingOff = false; // this model doesn't take it
         upstream = await send(true);
       }
       if (upstream.status === 400 && /stream_options|include_usage/i.test(await upstream.clone().text().catch(() => ""))) {
@@ -152,6 +160,11 @@ export async function POST(req: Request) {
       ...(upstream.headers.get("Retry-After") ? { "Retry-After": upstream.headers.get("Retry-After")! } : {}),
     },
   });
+}
+
+/** Whether to switch Nemotron's hidden thinking off for this power level (NVIDIA's own API only). */
+export function nemotronThinkingOff(provider: string, model: string, power: string, asked = false): boolean {
+  return provider === "nvidia" && /nemotron/i.test(model) && (power === "low" || asked);
 }
 
 /** A model's own reasoning-effort setting for a power level, or null where none is known to work. */

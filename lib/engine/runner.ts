@@ -14,6 +14,7 @@ import { blockedSteps, conversation, nextBatch, parsePlan, planFinished, planPro
 import type { TaskStore } from "./store";
 import { callKey, checkArgs, type ParsedCall, type Tool, type ToolRegistry } from "./tools";
 import { ACTIVE, FINISHED, type EventType, type HistoryEvent, type Mode, type ModelPort, type Step, type Task, type ToolResult } from "./types";
+import { joinChunk } from "../restart";
 
 const HISTORY_LIMIT = 500;
 const MODEL_RETRIES = 3;
@@ -44,6 +45,19 @@ const abortableSleep = (ms: number, signal: AbortSignal) =>
 class Stop extends Error {}
 
 const MAX_REWORKS = 2; // a reviewer can send work back at most this many times per task
+
+
+/**
+ * Near a step's round limit, the model is told to finish with what it has instead of starting more work; a step
+ * that ran out of rounds would otherwise fail and be retried from scratch, losing everything it found.
+ */
+export function wrapUp(round: number): string {
+  const left = MAX_TOOL_ROUNDS - 1 - round;
+  if (left > 1) return "";
+  return left === 1
+    ? "\n\nOne round is left for this step after this one: finish what you are doing, then give <step_result>."
+    : "\n\nThis is your last round for this step: do not call any tool. Give <step_result> now with what you found, saying what you could not confirm.";
+}
 
 export class Runner {
   private store: TaskStore;
@@ -310,7 +324,7 @@ export class Runner {
     if (upTo <= from) return;
     let summary = "";
     try {
-      for await (const chunk of (port.light ?? port).stream(summaryPrompt(t.messages.slice(from, upTo).map((m) => `${m.role === "user" ? "User" : "Cowork"}: ${shorten(m.content, 4000)}`).join("\n\n"), t.summary?.text), signal)) summary += chunk;
+      for await (const chunk of (port.light ?? port).stream(summaryPrompt(t.messages.slice(from, upTo).map((m) => `${m.role === "user" ? "User" : "Cowork"}: ${shorten(m.content, 4000)}`).join("\n\n"), t.summary?.text), signal)) summary = joinChunk(summary, chunk);
     } catch {
       return; // the prompt is still fitted to the budget below
     }
@@ -454,7 +468,7 @@ export class Runner {
           this.update(taskId, (x) => ({ ...x, status: "waiting_approval" }));
           return;
         }
-        this.updateStep(taskId, stepId, (s) => ({ ...s, transcript: [...s.transcript, { role: "user", content: outcome }] }));
+        this.updateStep(taskId, stepId, (s) => ({ ...s, transcript: [...s.transcript, { role: "user", content: outcome + wrapUp(round) }] }));
         continue;
       }
       const latest = this.store.get(taskId)!;
@@ -474,7 +488,7 @@ export class Runner {
         this.clearLive(taskId, stepId);
         return;
       }
-      this.updateStep(taskId, stepId, (s) => ({ ...s, transcript: [...s.transcript, { role: "user", content: verdict.feedback }] }), ["note", verdict.feedback]);
+      this.updateStep(taskId, stepId, (s) => ({ ...s, transcript: [...s.transcript, { role: "user", content: verdict.feedback + wrapUp(round) }] }), ["note", verdict.feedback]);
     }
     this.failStep(taskId, stepId, `The step did not finish within ${MAX_TOOL_ROUNDS} rounds.`);
   }
@@ -645,7 +659,7 @@ export class Runner {
       let reported: { input: number | null; output: number | null } | null = null;
       try {
         for await (const chunk of port.stream(fitMessages(messages, port.budget ?? UNKNOWN_BUDGET).messages, signal, { onUsage: (u) => { reported = u; } })) {
-          text += chunk;
+          text = joinChunk(text, chunk);
           this.setLive(taskId, liveKey, text);
         }
         const got = reported;

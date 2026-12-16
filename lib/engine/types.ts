@@ -6,7 +6,7 @@ import type { Role, UsageTotals } from "./agents";
 export type ModelPort = {
   label: string;
   /** meta.onUsage: the provider's token counts for this call, when it reports them (never estimated). */
-  stream: (messages: ApiMsg[], signal: AbortSignal, meta?: { onUsage?: (u: { input: number | null; output: number | null }) => void }) => AsyncIterable<string>;
+  stream: (messages: ApiMsg[], signal: AbortSignal, meta?: { onUsage?: (u: { input: number | null; output: number | null }) => void; onThinking?: (text: string) => void }) => AsyncIterable<string>;
   budget?: number; // prompt tokens this model should get (from its known context, or a conservative default)
   plan?: ModelPort; // the model for planning, when routing uses a different one
   light?: ModelPort; // the model for light jobs: summaries and compression

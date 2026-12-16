@@ -7,6 +7,7 @@ import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type ViewUpdate
 import type { ApiMsg } from "../stream";
 import { autocorrectWord, cacheKey, cleanCompletion, contextAround, inlinePrompt, Lru, MAX_SUGGESTION_LINES, mayAssist, shouldSuggest } from "./assist";
 import type { LanguageId } from "./text";
+import { joinChunk } from "../restart";
 
 /** Settings and the model call, shared by every open editor and read at the moment they are needed. */
 export type AssistHooks = {
@@ -224,7 +225,7 @@ export function createAssist(): AssistHooks & { configure: (c: Partial<AssistCon
       let out = "";
       // Stop reading as soon as there is enough for a suggestion: less waiting, fewer tokens.
       for await (const chunk of cfg.stream(inlinePrompt(req.path, req.language, req.prefix, req.suffix), signal)) {
-        out += chunk;
+        out = joinChunk(out, chunk);
         if (out.split("\n").length > MAX_SUGGESTION_LINES + 2) break;
       }
       return out;

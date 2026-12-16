@@ -9,7 +9,8 @@ import { DEFAULT_TIERS } from "../lib/models";
 import { keysOf } from "../lib/secrets";
 import { setOutcomeSink, streamChat } from "../lib/stream";
 
-const sse = (lines: string[], status = 200) => new Response(status === 200 ? lines.map((l) => `data: ${l}\n\n`).join("") : lines.join(""), { status });
+// A finished stream ends with [DONE], as real providers send (one that just stops counts as cut off).
+const sse = (lines: string[], status = 200) => new Response(status === 200 ? [...lines, ...(lines.at(-1) === "[DONE]" ? [] : ["[DONE]"])].map((l) => `data: ${l}\n\n`).join("") : lines.join(""), { status });
 const withFetch = async (fake: (url: string, init: RequestInit) => Response | Promise<Response>, run: () => Promise<void>) => {
   const saved = globalThis.fetch;
   globalThis.fetch = (async (u: RequestInfo | URL, i?: RequestInit) => fake(String(u), i ?? {})) as typeof fetch;

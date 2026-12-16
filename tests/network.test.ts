@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DROPPED, resilientStream } from "../lib/sse";
-import { dropOverlap, NetworkError, ProviderError, RESUME_LIMIT, RESUME_PROMPT, streamChat } from "../lib/stream";
+import { dropOverlap, incompleteReason, joinContinuation, NetworkError, ProviderError, RESTART, streamChat } from "../lib/stream";
+import { joinChunk } from "../lib/restart";
 import { DEFAULT_CONNECTIONS } from "../lib/connections";
 import { shouldFallBack } from "../lib/router";
 
@@ -50,7 +51,7 @@ test("client: after the retries a clear network error, which the router may rout
   assert.equal(calls, 3);
 });
 
-test("client: a reply cut off partway is continued from where it stopped, as one reply", async () => {
+test("client: a reply cut off partway is answered again from the start, replacing the unfinished text", async () => {
   const bodies: { role: string; content: unknown }[][] = [];
   const saved = globalThis.fetch;
   globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
@@ -59,30 +60,38 @@ test("client: a reply cut off partway is continued from where it stopped, as one
       let n = 0;
       return new Response(new ReadableStream<Uint8Array>({ pull(c) { if (n++ === 0) c.enqueue(chunk('data: {"choices":[{"delta":{"content":"First part of a long answer, "}}]}\n\n')); else c.error(new TypeError("network error")); } }));
     }
-    // the model repeats the last words before continuing; the repeat is trimmed
-    return new Response('data: {"choices":[{"delta":{"content":"of a long answer, and the rest."}}]}\n\ndata: [DONE]\n\n');
+    return new Response('data: {"choices":[{"delta":{"content":"The whole answer, from the start."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   }) as unknown as typeof fetch;
+  const seen: string[] = [];
   try {
-    assert.equal(await drain(streamChat({ model: nv, messages: [{ role: "user", content: "q" }], conn: DEFAULT_CONNECTIONS })), "First part of a long answer, and the rest.");
+    let text = "";
+    for await (const c of streamChat({ model: nv, messages: [{ role: "user", content: "q" }], conn: DEFAULT_CONNECTIONS })) { seen.push(c); text = joinChunk(text, c); }
+    assert.equal(text, "The whole answer, from the start.");
   } finally { globalThis.fetch = saved; }
+  assert.ok(seen.includes(RESTART), "the reader is told to drop the unfinished text");
   assert.equal(bodies.length, 2);
-  assert.deepEqual(bodies[1].slice(-2).map((m) => m.role), ["assistant", "user"]);
-  assert.equal(bodies[1].at(-2)!.content, "First part of a long answer, ");
-  assert.equal(bodies[1].at(-1)!.content, RESUME_PROMPT);
+  assert.deepEqual(bodies[1], bodies[0], "asked again exactly as before");
 });
 
-test("client: resuming stops after its limit with a clear message, keeping what arrived", async () => {
+test("client: after its restarts a dropped reply stops with a clear message, keeping the last text", async () => {
   let calls = 0;
   await withFetch(() => {
     calls++;
     let n = 0;
     return new Response(new ReadableStream<Uint8Array>({ pull(c) { if (n++ === 0) c.enqueue(chunk(`data: {"choices":[{"delta":{"content":"part ${calls} of the answer that keeps getting cut. "}}]}\n\n`)); else c.error(new TypeError("network error")); } }));
   }, async () => {
-    const got: string[] = [];
-    await assert.rejects((async () => { for await (const t of streamChat({ model: nv, messages: [], conn: DEFAULT_CONNECTIONS })) got.push(t); })(), /dropped during the reply/);
-    assert.match(got.join(""), /^part 1 of the answer/);
+    let text = "";
+    await assert.rejects((async () => { for await (const t of streamChat({ model: nv, messages: [], conn: DEFAULT_CONNECTIONS })) text = joinChunk(text, t); })(), /dropped during the reply/);
+    assert.equal(text, "part 3 of the answer that keeps getting cut. ");
   });
-  assert.equal(calls, RESUME_LIMIT + 1);
+  assert.equal(calls, 3);
+});
+
+test("continuations join cleanly: re-opened fences and repeats are dropped, a restart is recognised", () => {
+  const before = "```python\nimport os\n\ndef main():\n    x = 1\n";
+  assert.deepEqual(joinContinuation(before, "```python\n    y = 2\n    return x + y\n```"), { restart: false, text: "    y = 2\n    return x + y\n```" });
+  assert.equal(joinContinuation(before, "```python\nimport os\n\ndef main():\n    x = 1\n    y = 2\n").restart, true);
+  assert.equal(joinContinuation("Some prose that ends here and", " then continues.").text, " then continues.");
 });
 
 test("overlap between a reply and its continuation is removed; unrelated text is kept", () => {
@@ -95,4 +104,50 @@ test("client: the server's dropped-provider event becomes a provider error (fall
   await withFetch(() => new Response(`data: ${JSON.stringify({ error: { message: DROPPED, code: 502 } })}\n\n`), async () => {
     await assert.rejects(drain(streamChat({ model: nv, messages: [], conn: DEFAULT_CONNECTIONS })), (e) => e instanceof ProviderError && shouldFallBack(e));
   });
+});
+
+test("unfinished endings are recognised: output limit, recitation, a mid-stream error; finished ones are not", () => {
+  assert.equal(incompleteReason("stop", true, "", true), null);
+  assert.equal(incompleteReason(null, true, "", true), null);
+  assert.equal(incompleteReason("length", true, "", true)?.resumable, true);
+  assert.equal(incompleteReason("content_filter: RECITATION", true, "", true)?.resumable, true);
+  assert.equal(incompleteReason("content_filter", true, "", true)?.resumable, false);
+  assert.match(incompleteReason(null, false, '[{"error": {"code": 503,"message": "This model is currently experiencing high demand."}}]', true)!.message, /high demand/);
+  assert.equal(incompleteReason(null, false, "", true)?.resumable, true);
+  assert.equal(incompleteReason(null, false, "", false), null);
+});
+
+test("a reply cut at the output limit is continued until it finishes", async () => {
+  let calls = 0;
+  await withFetch(() => {
+    calls++;
+    return calls === 1
+      ? new Response('data: {"choices":[{"delta":{"content":"def a():\\n    return 1\\n\\n"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
+      : new Response('data: {"choices":[{"delta":{"content":"def b():\\n    return 2\\n"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  }, async () => {
+    assert.equal(await drain(streamChat({ model: nv, messages: [], conn: DEFAULT_CONNECTIONS })), "def a():\n    return 1\n\ndef b():\n    return 2\n");
+  });
+  assert.equal(calls, 2);
+});
+
+test("a safety block is shown as such and not continued", async () => {
+  let calls = 0;
+  await withFetch(() => { calls++; return new Response('data: {"choices":[{"delta":{"content":"Some text "},"finish_reason":"content_filter"}]}\n\ndata: [DONE]\n\n'); }, async () => {
+    await assert.rejects(drain(streamChat({ model: nv, messages: [], conn: DEFAULT_CONNECTIONS })), /content filter/);
+  });
+  assert.equal(calls, 1);
+});
+
+import { politeFetch } from "../lib/engine/tools-web";
+
+test("research tools wait out DevSpace's short per-minute limit once, and give up on long waits", async () => {
+  let calls = 0;
+  const fetcher = (async () => (++calls === 1 ? new Response("limit", { status: 429, headers: { "Retry-After": "0.01" } }) : new Response("ok"))) as unknown as typeof fetch;
+  const res = await politeFetch(fetcher, "/api/search?q=x", { signal: new AbortController().signal });
+  assert.equal(await res.text(), "ok");
+  assert.equal(calls, 2);
+  let n = 0;
+  const slow = (async () => { n++; return new Response("limit", { status: 429, headers: { "Retry-After": "3600" } }); }) as unknown as typeof fetch;
+  assert.equal((await politeFetch(slow, "/api/search?q=x", { signal: new AbortController().signal })).status, 429);
+  assert.equal(n, 1, "an hour-long wait is reported, not waited");
 });

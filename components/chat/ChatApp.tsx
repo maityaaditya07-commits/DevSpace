@@ -26,6 +26,7 @@ import { delay, greeting, uid } from "@/lib/ui";
 import ArtifactPanel from "./ArtifactPanel";
 import MemoryProposals, { type ProposalAction } from "./MemoryProposals";
 import Message from "./Message";
+import { joinChunk } from "@/lib/restart";
 
 const STARTERS = [
   { label: "Code", prompt: "Help me write code that " },
@@ -52,10 +53,13 @@ function ChatBody({ initial }: { initial?: Chat }) {
   const [conn] = useConnections();
   const { model: picked, power } = useModelChoice("chat");
   // Which model answered (fallback) and the provider's token counts, for the reply being written.
-  const answered = useRef<{ model?: string; usage?: Usage & { model: string } }>({});
+  const answered = useRef<{ model?: string; usage?: Usage & { model: string }; trimmed?: string }>({});
   const events = useMemo(() => ({
     onAnswered: (m: Model) => { answered.current.model = m.label; },
     onUsage: (m: Model, u: Usage) => { answered.current.usage = { ...u, model: m.label }; },
+    onTrimmed: (m: Model, t: { omitted: number; shortened: boolean }) => {
+      answered.current.trimmed = `To fit ${m.label}, ${[t.shortened ? "the middle of a long message or attachment" : "", t.omitted ? `${t.omitted} earlier message${t.omitted === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} ${t.shortened && !t.omitted ? "was" : "were"} left out. For long documents, pick a model with a larger context (shown in the model list) or split the document.`;
+    },
   }), []);
   const router = useRouter("chat", power, events);
   const toolGrants = useToolGrants();
@@ -110,6 +114,9 @@ function ChatBody({ initial }: { initial?: Chat }) {
     let error: string | null = null;
     let proposals: Proposal[] | undefined;
     let frame = 0;
+    let thinking = ""; // reasoning streamed by models that think first (shown live, never saved)
+    let tick: ReturnType<typeof setInterval> | undefined;
+    const started = Date.now();
     const answer = (): ChatMsg => ({
       role: "assistant",
       content: stripProposals(reply),
@@ -117,10 +124,12 @@ function ChatBody({ initial }: { initial?: Chat }) {
       memory: proposals,
       usage: answered.current.usage,
       model: answered.current.model && answered.current.model !== model.label ? answered.current.model : undefined,
+      trimmed: answered.current.trimmed,
     });
     const render = () => {
       frame = 0;
-      setMsgs([...history, error ? { role: "assistant", content: error, failed: true } : answer()]);
+      // A reply that stopped partway keeps its text, with the reason; only one with no text at all is a failure.
+      setMsgs([...history, error && !reply ? { role: "assistant", content: error, failed: true } : { ...answer(), stopped: error ?? undefined, thinking: thinking || Date.now() - started > 3000 ? { text: thinking.slice(-6000), seconds: Math.round((Date.now() - started) / 1000) } : undefined }]);
     };
 
     stick.current = true;
@@ -145,13 +154,19 @@ function ChatBody({ initial }: { initial?: Chat }) {
       const messages = [{ role: "system" as const, content: system }, ...toApi(history, model)];
       const port = router.port("answer");
       if (!port) throw new Error("No connected model. Check Settings.");
-      for await (const chunk of port.stream(messages, ctrl.signal)) {
-        reply += chunk;
+      const onThinking = (t: string) => {
+        thinking += t;
+        if (!frame) frame = requestAnimationFrame(render);
+      };
+      tick = setInterval(() => { if (!reply) render(); }, 1000); // the waiting time keeps counting before the first words
+      for await (const chunk of port.stream(messages, ctrl.signal, { onThinking })) {
+        reply = joinChunk(reply, chunk);
         if (!frame) frame = requestAnimationFrame(render);
       }
     } catch (e) {
       if (!ctrl.signal.aborted) error = (e as Error).message;
     } finally {
+      clearInterval(tick);
       cancelAnimationFrame(frame);
       if (useMemory && !error && reply) {
         const candidates = [
@@ -164,7 +179,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
       render();
       setBusy(false);
       if (!incognito) {
-        const saved = reply ? [...history, answer()] : history;
+        const saved = reply ? [...history, { ...answer(), stopped: error ?? undefined }] : history;
         saveChat({
           id,
           title: getChat(id)?.title ?? initial?.title ?? titleFrom(history.find((m) => m.role === "user")?.content ?? ""),

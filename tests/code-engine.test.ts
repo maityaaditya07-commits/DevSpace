@@ -71,6 +71,12 @@ const tools = (h: ReturnType<typeof host>) => h.ws().msgs.flatMap((m) => m.calls
 // ---------------------------------------------------------------- protocol
 
 describe("reply protocol", () => {
+  test("extra closing tags a model adds are not shown as prose", () => {
+    const p = parseReply('Here are the files.\n<file path="a.js">x</file></file>\n</file>\nDone.');
+    assert.equal(p.prose, "Here are the files.\n\nDone.");
+    assert.equal(p.changes[0].content, "x");
+  });
+
   test("legacy tags and tool calls become ordered actions; prose excludes them", () => {
     const p = parseReply('I will look first.\n<tool_call name="read_file">{"path": "a.js"}</tool_call>\n<file path="b.js">x</file>\n<run>node b.js</run>\n<delete path="c.js" />');
     assert.equal(p.prose, "I will look first.");
