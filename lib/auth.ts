@@ -1,18 +1,20 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { dropEngine } from "./engine/browser";
 import { idbDeletePrefix } from "./idb";
 import { setStored, useStored } from "./store";
+import { supabase, supabaseConfigured } from "./supabase";
 import { purgeUserWorkspaces } from "./workspace";
 import { purgeUserChats } from "./chats";
 
-// MOCK AUTH for the frontend phase: sessions and profiles live in localStorage.
-// Later, replace these function bodies with Supabase Auth calls (same signatures);
-// no component needs to change.
+// Accounts. With Supabase configured (NEXT_PUBLIC_SUPABASE_*), sign-in is real and the session lives in cookies the
+// server checks before it spends any key. Without it, DevSpace falls back to browser-only accounts (local use).
+// The signed-in user is mirrored in localStorage so useUser() stays synchronous; data stays namespaced by email
+// (lib/store.ts), so a user signing in with the email they used before keeps their chats and sessions.
 export type User = { email: string; name: string; avatar?: string };
 export type OAuthProvider = "google" | "github";
 
 const SESSION = "session";
-const ACCOUNTS = "accounts";
+const ACCOUNTS = "accounts"; // per-email profile extras kept on this device (the avatar, and the name for local accounts)
 type Accounts = Record<string, { name: string; avatar?: string }>;
 
 const accounts = (): Accounts => {
@@ -22,10 +24,45 @@ const accounts = (): Accounts => {
     return {};
   }
 };
+const current = (): User | null => {
+  try {
+    return JSON.parse(localStorage.getItem(SESSION) ?? "null");
+  } catch {
+    return null;
+  }
+};
+
+function start(email: string, name: string): User {
+  const saved = accounts()[email];
+  const user: User = { email, name: name || saved?.name || email.split("@")[0], avatar: saved?.avatar };
+  setStored(ACCOUNTS, JSON.stringify({ ...accounts(), [email]: { name: user.name, avatar: user.avatar } }));
+  setStored(SESSION, JSON.stringify(user));
+  return user;
+}
+
+let syncing = false;
+/** Follows Supabase's session (sign-in in another tab, expiry, sign-out) into the local mirror. Runs once. */
+function syncSession() {
+  if (syncing || typeof window === "undefined" || !supabaseConfigured()) return;
+  syncing = true;
+  supabase().auth.onAuthStateChange((_event, session) => {
+    const u = session?.user;
+    if (!u?.email) {
+      if (current()) setStored(SESSION, null); // includes an old browser-only session: real sign-in is required now
+      return;
+    }
+    const name = typeof u.user_metadata?.name === "string" ? u.user_metadata.name : "";
+    const was = current();
+    if (was?.email !== u.email || (name && was.name !== name)) start(u.email, name);
+  });
+}
 
 /** undefined = still loading, null = signed out. */
 export function useUser(): User | null | undefined {
   const raw = useStored(SESSION);
+  useEffect(() => {
+    syncSession();
+  }, []);
   return useMemo(() => {
     if (raw == null) return raw;
     try {
@@ -36,14 +73,6 @@ export function useUser(): User | null | undefined {
   }, [raw]);
 }
 
-function start(email: string, fallbackName: string): User {
-  const saved = accounts()[email];
-  const user: User = { email, name: saved?.name ?? fallbackName, avatar: saved?.avatar };
-  setStored(ACCOUNTS, JSON.stringify({ ...accounts(), [email]: { name: user.name, avatar: user.avatar } }));
-  setStored(SESSION, JSON.stringify(user));
-  return user;
-}
-
 function validate(email: string, password: string) {
   if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Enter a valid email address.");
   if (password.length < 8) throw new Error("Password must be at least 8 characters.");
@@ -51,42 +80,68 @@ function validate(email: string, password: string) {
 
 export async function signInEmail(email: string, password: string) {
   validate(email, password);
-  return start(email, email.split("@")[0]);
+  if (!supabaseConfigured()) return start(email, "");
+  const { data, error } = await supabase().auth.signInWithPassword({ email, password });
+  if (error || !data.user?.email) throw new Error(error?.message === "Invalid login credentials" ? "Wrong email or password." : (error?.message ?? "Couldn't sign in."));
+  syncSession();
+  return start(data.user.email, typeof data.user.user_metadata?.name === "string" ? data.user.user_metadata.name : "");
 }
-export const signUpEmail = signInEmail;
+
+export async function signUpEmail(email: string, password: string) {
+  validate(email, password);
+  if (!supabaseConfigured()) return start(email, "");
+  const name = email.split("@")[0];
+  const { data, error } = await supabase().auth.signUp({ email, password, options: { data: { name } } });
+  if (error) throw new Error(/registered|exists/i.test(error.message) ? "An account with this email already exists. Log in instead." : error.message);
+  // With email confirmation on, there is no session until the link is clicked.
+  if (!data.session || !data.user?.email) throw new Error("Check your inbox and confirm your email, then log in.");
+  syncSession();
+  return start(data.user.email, name);
+}
 
 export async function signInOAuth(provider: OAuthProvider) {
-  return start(`${provider}@demo.local`, provider === "google" ? "Google user" : "GitHub user");
+  if (!supabaseConfigured()) return start(`${provider}@demo.local`, provider === "google" ? "Google user" : "GitHub user");
+  const { error } = await supabase().auth.signInWithOAuth({ provider, options: { redirectTo: `${location.origin}/chat` } });
+  if (error) throw new Error(error.message);
+  return new Promise<never>(() => {}); // the browser is leaving for the provider's page
 }
 
 export function updateProfile(patch: Partial<Pick<User, "name" | "avatar">>) {
-  const current: User | null = JSON.parse(localStorage.getItem(SESSION) ?? "null");
-  if (!current) return;
-  const user = { ...current, ...patch };
+  const was = current();
+  if (!was) return;
+  const user = { ...was, ...patch };
   setStored(ACCOUNTS, JSON.stringify({ ...accounts(), [user.email]: { name: user.name, avatar: user.avatar } }));
   setStored(SESSION, JSON.stringify(user));
+  // The name follows the account to other devices; the avatar stays on this one (it would bloat every request's cookie).
+  if (patch.name !== undefined && supabaseConfigured()) void supabase().auth.updateUser({ data: { name: user.name } }).catch(() => {});
 }
 
 export function signOut() {
   setStored(SESSION, null);
+  if (supabaseConfigured()) void supabase().auth.signOut().catch(() => {});
 }
 
 /** Removes the account and every piece of data stored for it. */
 export function deleteAccount() {
-  const current: User | null = JSON.parse(localStorage.getItem(SESSION) ?? "null");
-  if (!current) return;
-  const prefix = `u:${current.email}:`;
+  const was = current();
+  if (!was) return;
+  const prefix = `u:${was.email}:`;
   Object.keys(localStorage)
     .filter((key) => key.startsWith(prefix))
     .forEach((key) => localStorage.removeItem(key));
-  purgeUserWorkspaces(current.email); // Code sessions live in IndexedDB
-  purgeUserChats(current.email); // and so do chats
-  dropEngine(current.email); // stop its Cowork tasks first, then delete them
-  void idbDeletePrefix(`u:${current.email}:cowork:`).catch(() => {});
+  purgeUserWorkspaces(was.email); // Code sessions live in IndexedDB
+  purgeUserChats(was.email); // and so do chats
+  dropEngine(was.email); // stop its Cowork tasks first, then delete them
+  void idbDeletePrefix(`u:${was.email}:cowork:`).catch(() => {});
   const rest = accounts();
-  delete rest[current.email];
+  delete rest[was.email];
   setStored(ACCOUNTS, JSON.stringify(rest));
-  signOut();
+  if (!supabaseConfigured()) return signOut();
+  // The account itself is removed by the server (it needs Supabase's secret key); sign out once it has answered.
+  setStored(SESSION, null);
+  void fetch("/api/account", { method: "DELETE", keepalive: true })
+    .catch(() => {})
+    .finally(() => void supabase().auth.signOut().catch(() => {}));
 }
 
 /** Downscales a picked image to a small square JPEG data URL so it fits comfortably in storage. */

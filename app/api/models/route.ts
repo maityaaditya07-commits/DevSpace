@@ -1,3 +1,4 @@
+import { crossSite, protect } from "@/lib/guard";
 import { connection } from "next/server";
 import { BUILTIN_MODELS } from "@/lib/models";
 import { cloudCatalog, cloudKey, configuredClouds, openRouterTwin, tasksOf } from "@/lib/cloud";
@@ -7,8 +8,9 @@ import { nvidiaCatalog, serverNvidiaKey } from "@/lib/nvidia";
  * What this server offers without a key of your own: which shared keys are configured (yes or no, never the keys)
  * and the chat models NVIDIA's catalog lists.
  */
-export async function GET() {
+export async function GET(req: Request) {
   await connection(); // per request: the configuration and the catalog are read when asked, not at build time
+  if (crossSite(req)) return new Response("Requests from other sites are not allowed.", { status: 403 });
   const nvidia = serverNvidiaKey();
   const nvidiaModels = await nvidiaCatalog(nvidia);
   // Cloud providers on the server's keys, each with its offered models and what they're suited to.
@@ -27,6 +29,8 @@ export async function GET() {
 
 // Model limits as the provider reports them. Fixed host only; the shared key only for allowlisted models.
 export async function POST(req: Request) {
+  const refused = await protect(req, "models");
+  if (refused) return refused;
   const body = await req.json().catch(() => null);
   const { provider, model, apiKey } = body ?? {};
   if (provider !== "gemini" || typeof model !== "string" || !/^[\w.-]+$/.test(model)) {

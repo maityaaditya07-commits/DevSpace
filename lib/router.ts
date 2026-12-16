@@ -51,7 +51,7 @@ export const shouldFallBack = (e: unknown) => e instanceof RateLimitError || e i
 export type PortEvents = { onFallback?: (from: Model, to: Model, reason: string) => void; onAnswered?: (model: Model) => void; onUsage?: (model: Model, usage: Usage) => void };
 
 /** A ModelPort for one routing decision. Prompts are fitted to each model's budget before sending. */
-export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Capabilities, events: PortEvents = {}): ModelPort | null {
+export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Capabilities, events: PortEvents = {}, power?: Power): ModelPort | null {
   const primary = r.primary;
   if (!primary) return null;
   const candidates = [primary, ...r.fallbacks];
@@ -65,7 +65,7 @@ export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Ca
         let yielded = false;
         try {
           const fitted = fitMessages(messages, budgetFor(capsOf(pickId(model))).tokens).messages;
-          for await (const chunk of streamChat({ model, messages: fitted, conn, signal, onUsage: (u) => { events.onUsage?.(model, u); meta?.onUsage?.({ input: u.input, output: u.output ?? (u.total !== null && u.input !== null ? Math.max(0, u.total - u.input) : null) }); } })) {
+          for await (const chunk of streamChat({ model, messages: fitted, conn, signal, power, onUsage: (u) => { events.onUsage?.(model, u); meta?.onUsage?.({ input: u.input, output: u.output ?? (u.total !== null && u.input !== null ? Math.max(0, u.total - u.input) : null) }); } })) {
             yielded = true;
             yield chunk;
           }
@@ -106,10 +106,10 @@ export function useRouter(mode: ModeName, power: Power, events: PortEvents = {})
     const input = { models, connected, available: (m: Model) => connected(m) && (m === mine || knownAvailability(m).state !== "down"), routing, picked, power, defaultTiers: DEFAULT_TIERS };
     const routeFor = (task: TaskKind) => route(task, mode, input);
     const port = (task: TaskKind): ModelPort | null => {
-      const main = makePort(routeFor(task), conn, capsOf, { onFallback, onAnswered, onUsage });
+      const main = makePort(routeFor(task), conn, capsOf, { onFallback, onAnswered, onUsage }, power);
       if (!main) return null;
-      const plan = task === "plan" ? null : makePort(routeFor("plan"), conn, capsOf, { onFallback, onAnswered, onUsage });
-      const light = makePort(routeFor("light"), conn, capsOf, { onFallback, onAnswered, onUsage });
+      const plan = task === "plan" ? null : makePort(routeFor("plan"), conn, capsOf, { onFallback, onAnswered, onUsage }, power);
+      const light = makePort(routeFor("light"), conn, capsOf, { onFallback, onAnswered, onUsage }); // quick jobs (titles, summaries) ignore the power level
       return { ...main, plan: plan ?? undefined, light: light ?? undefined };
     };
     return { route: routeFor, port, capsOf };
