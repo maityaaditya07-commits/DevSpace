@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icons";
 import ModelPicker from "./ModelPicker";
-import { MAX_FILES, readFiles } from "@/lib/attach";
+import { MAX_FILES, readFiles, readFolder } from "@/lib/attach";
 import type { Attachment } from "@/lib/stream";
 import { useDictation } from "@/lib/voice";
 
@@ -30,7 +30,21 @@ const tool = "grid size-9 place-items-center rounded-lg text-muted transition-co
 export default function Composer({ mode, webAllowed = true, value, onChange, onSend, onStop, busy, attachments, onAttachments, web, onWeb, placeholder = "How can I help you today?", focusSignal = 0, notice, extraLeft }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const folderPicker = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState("");
+  const [reading, setReading] = useState("");
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // The upload menu closes on a click anywhere else or on Escape.
+  useEffect(() => {
+    if (!menu) return;
+    const away = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [menu]);
   const dictation = useDictation((text) => onChange((value ? value.trimEnd() + " " : "") + text));
 
   // Grow with the content, up to 220px.
@@ -46,12 +60,21 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
   }, [focusSignal]);
 
   async function addFiles(files: File[]) {
-    const { ok, rejected } = await readFiles(files, attachments.length);
+    const { ok, rejected } = await readFiles(files, attachments.length, setReading);
     onAttachments([...attachments, ...ok]);
     setProblem(rejected.length ? `Skipped: ${rejected.join(", ")}` : "");
   }
 
-  const canSend = value.trim().length > 0 || attachments.length > 0;
+  async function addFolder(files: File[]) {
+    if (!files.length) return;
+    setReading("Reading the folder…");
+    const { attachment, name } = await readFolder(files);
+    setReading("");
+    if (attachment) onAttachments([...attachments, attachment]);
+    setProblem(attachment ? "" : `Skipped: ${name} (no text or code files in it)`);
+  }
+
+  const canSend = (value.trim().length > 0 || attachments.length > 0) && !reading;
 
   return (
     <div
@@ -99,6 +122,7 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
         }}
         className="block max-h-[220px] min-h-14 w-full resize-none bg-transparent px-5 pb-1 pt-4 text-[17px] leading-7 outline-none placeholder:text-faint"
       />
+      {reading && <p role="status" className="shimmer px-5 pb-1 text-sm text-muted">{reading}</p>}
       {problem && <p role="status" className="px-5 pb-1 text-sm text-muted">{problem}</p>}
       {dictation.error && (
         <p role="alert" className="flex items-start gap-2 px-5 pb-1 text-sm text-muted">
@@ -108,10 +132,25 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
       )}
 
       <div className="flex items-center gap-1 px-2.5 pb-2.5 pt-1">
-        <button onClick={() => picker.current?.click()} disabled={attachments.length >= MAX_FILES} aria-label="Add files or photos" title="Add files or photos" className={`${tool} disabled:opacity-40`}>
-          <Icon name="plus" />
-        </button>
-        <input ref={picker} type="file" multiple hidden onChange={(e) => { void addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+        <div ref={menuRef} className="relative">
+          <button onClick={() => setMenu(!menu)} disabled={attachments.length >= MAX_FILES || !!reading} aria-expanded={menu} aria-label="Add files, photos or a folder" title="Add files, photos, audio, video or a folder" className={`${tool} disabled:opacity-40`}>
+            <Icon name="plus" />
+          </button>
+          {menu && (
+              <div role="menu" className="fade-in absolute bottom-11 left-0 z-20 w-64 rounded-xl border border-line bg-surface p-1 shadow-lg">
+                <button role="menuitem" onClick={() => { setMenu(false); picker.current?.click(); }} className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-2">
+                  <Icon name="file" className="mt-0.5 size-4 shrink-0 text-muted" />
+                  <span>Upload files<span className="block text-xs text-faint">Photos, PDFs, audio, video, text and code</span></span>
+                </button>
+                <button role="menuitem" onClick={() => { setMenu(false); folderPicker.current?.click(); }} className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-2">
+                  <Icon name="folder" className="mt-0.5 size-4 shrink-0 text-muted" />
+                  <span>Upload a folder<span className="block text-xs text-faint">Its text and code files</span></span>
+                </button>
+              </div>
+          )}
+        </div>
+        <input ref={picker} type="file" multiple hidden accept="image/*,audio/*,video/*,.pdf,text/*,.md,.json,.csv,.js,.jsx,.ts,.tsx,.py,.html,.css,.java,.c,.cpp,.h,.go,.rs,.rb,.php,.swift,.sh,.yml,.yaml,.xml,.sql,.toml,.docx,.pptx,.xlsx" onChange={(e) => { void addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+        <input ref={folderPicker} type="file" multiple hidden {...({ webkitdirectory: "" } as object)} onChange={(e) => { void addFolder(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
         {webAllowed && <button
           onClick={() => onWeb(!web)}
           aria-pressed={web}

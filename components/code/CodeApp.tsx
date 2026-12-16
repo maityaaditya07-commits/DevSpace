@@ -31,7 +31,7 @@ import { keysOf, redactSecrets } from "@/lib/secrets";
 import { complete, streamChat, type ApiMsg } from "@/lib/stream";
 import { groupByDate, uid } from "@/lib/ui";
 import {
-  createWorkspace, deleteWorkspace, openWorkspace, readWorkspace, TEMPLATES, updateWorkspace,
+  createWorkspace, deleteWorkspace, importFolder, openWorkspace, readWorkspace, TEMPLATES, updateWorkspace,
   useActiveWorkspaceId, useCodeOpen, useWorkspace, useWorkspaces, useWorkspaceSaveError, useWorkspacesReady, type Verdict, type Workspace,
 } from "@/lib/workspace";
 import CodeComposer from "./CodeComposer";
@@ -673,6 +673,19 @@ function CodeBody() {
     setRev((n) => n + 1);
   }
 
+  /** Uploaded files or a folder join the browser session's project (a new session when there is none). */
+  async function upload(list: File[]) {
+    if (!list.length) return;
+    const { title, files: added, skipped } = await importFolder(list);
+    const names = Object.keys(added);
+    const why = skipped ? `, ${skipped} skipped (Code projects hold text and code files; images, media and build folders are left out)` : "";
+    if (!names.length) return setNote(`Nothing was added${why}.`);
+    if (!activeId) createWorkspace(list.length > 1 && title !== "Imported folder" ? title : "Uploaded files", added);
+    else updateWorkspace(activeId, (x) => userEdited({ ...x, files: { ...x.files, ...added } }, names, Date.now(), `uploaded ${names.length} file${names.length === 1 ? "" : "s"}`));
+    setNote(`Added ${names.length} file${names.length === 1 ? "" : "s"} to the project${why}.`);
+    setRev((n) => n + 1);
+  }
+
   function startTemplate(id: string) {
     const t = TEMPLATES.find((x) => x.id === id)!;
     createWorkspace(t.id === "blank" ? "New session" : t.name, t.files);
@@ -723,6 +736,7 @@ function CodeBody() {
         focusFile={focusFile}
         onFocusFile={setFocusFile}
         placeholder={mode === "plan" ? "Describe what you want planned…" : "Ask DevSpace Code…"}
+        onUpload={local ? undefined : (list) => void upload(list)}
       />
     </>
   );
