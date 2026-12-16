@@ -111,6 +111,8 @@ export function availabilityOf(
     if (o.serverHasGemini === false && !o.hasOwnGeminiKey) return { state: "down", reason: "Add your Gemini key in Settings" };
     return o.hasOwnGeminiKey ? UNKNOWN : (o.server[m.id] ?? UNKNOWN);
   }
+  // The server's other clouds aren't probed (their free tiers have tight limits); real requests mark them.
+  if (m.provider === "cloud") return o.server[`${m.provider}:${m.endpoint ?? ""}:${m.id}`] ?? UNKNOWN;
   const e = o.endpoint;
   if (!e) return UNKNOWN;
   if (e.state !== "ok") return { state: e.state, reason: e.reason };
@@ -141,5 +143,5 @@ export function useAvailability(conn: Connections, info: { nvidia: boolean; gemi
 
 /** For code outside React (the router): the latest known state, without starting checks. */
 export function knownAvailability(m: Model): Availability {
-  return liveRuntime(modelKey(m)) ?? (m.provider === "nvidia" || m.provider === "gemini" ? server[m.id] ?? UNKNOWN : UNKNOWN);
+  return liveRuntime(modelKey(m)) ?? (m.provider === "nvidia" || m.provider === "gemini" ? server[m.id] ?? UNKNOWN : m.provider === "cloud" ? server[`cloud:${m.endpoint ?? ""}:${m.id}`] ?? UNKNOWN : UNKNOWN);
 }

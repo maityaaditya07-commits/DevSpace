@@ -3,6 +3,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { findModel, pickId } from "@/lib/models";
 import { SidebarSlot, TopbarRight, useShell } from "@/components/AppShell";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { Icon } from "@/components/Icons";
 import { Mark } from "@/components/Logo";
 import { useUser } from "@/lib/auth";
@@ -78,6 +79,7 @@ function Sessions() {
   const list = useWorkspaces();
   const active = useActiveWorkspaceId();
   const { closeMenu } = useShell();
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   return (
     <SidebarSlot>
       <button onClick={() => { openWorkspace(null); closeMenu(); }} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-[15px] font-medium transition-colors hover:border-nv">
@@ -95,7 +97,7 @@ function Sessions() {
               {g.items.map((s) => (
                 <li key={s.id} className="group relative">
                   <button onClick={() => { openWorkspace(s.id); closeMenu(); }} aria-current={s.id === active} className={`block w-full truncate rounded-lg py-2 pl-3 pr-9 text-left text-[15px] transition-colors hover:bg-surface ${s.id === active ? "bg-surface-2 text-fg" : "text-muted"}`}>{s.title}</button>
-                  <button onClick={() => { deleteWorkspace(s.id); if (s.id === active) openWorkspace(null); }} aria-label={`Delete session: ${s.title}`} className="absolute right-1 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded text-faint opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100">
+                  <button onClick={() => setPendingDelete({ id: s.id, title: s.title })} aria-label={`Delete session: ${s.title}`} className="absolute right-1 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded text-faint opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100">
                     <Icon name="trash" className="size-4" />
                   </button>
                 </li>
@@ -104,6 +106,18 @@ function Sessions() {
           </section>
         ))}
       </nav>
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete session?"
+          message={<>Are you sure you want to delete <span className="font-medium text-fg">{pendingDelete.title}</span>? Its conversation, files and checkpoints in DevSpace will be removed. Folders you opened from your computer stay untouched. This can&apos;t be undone.</>}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            deleteWorkspace(pendingDelete.id);
+            if (pendingDelete.id === active) openWorkspace(null);
+            setPendingDelete(null);
+          }}
+        />
+      )}
     </SidebarSlot>
   );
 }

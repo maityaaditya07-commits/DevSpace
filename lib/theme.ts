@@ -64,6 +64,20 @@ export function applyAccent(accent: string, theme: Theme) {
   if (rgb) s.setProperty("--glow", `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${theme === "light" ? 0.2 : 0.16})`);
 }
 
+type ViewTransitionDoc = Document & { startViewTransition?: (update: () => void) => unknown };
+
+/** Switches the theme with a short crossfade where the browser supports it (and the user allows motion). */
+function switchTheme(value: Theme, accent: string) {
+  const apply = () => {
+    document.documentElement.dataset.theme = value;
+    applyAccent(accent, value);
+    setStored("theme_mode", value);
+  };
+  const doc = document as ViewTransitionDoc;
+  if (!doc.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return apply();
+  doc.startViewTransition(apply);
+}
+
 /** Device-wide theme and accent colour. An inline script in layout.tsx applies them before first paint. */
 export function useTheme() {
   const raw = useStored("theme_mode");
@@ -81,7 +95,7 @@ export function useTheme() {
 
   return {
     theme,
-    setTheme: (value: Theme) => setStored("theme_mode", value),
+    setTheme: (value: Theme) => switchTheme(value, accent),
     accent,
     setAccent: (value: string) => setStored("accent_color", cleanAccent(value)),
   };

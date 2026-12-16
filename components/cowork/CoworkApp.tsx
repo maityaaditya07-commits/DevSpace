@@ -4,6 +4,7 @@ import { SidebarSlot, TopbarRight, useShell } from "@/components/AppShell";
 import { Markdown } from "@/components/chat/Message";
 import Message from "@/components/chat/Message";
 import Composer from "@/components/Composer";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { Icon } from "@/components/Icons";
 import { Mark } from "@/components/Logo";
 import Modal from "@/components/Modal";
@@ -63,6 +64,7 @@ export default function CoworkApp() {
 function TaskList({ engine, active }: { engine: Engine | null; active: string }) {
   const { closeMenu } = useShell();
   const tasks = useTaskList(engine);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string; running: boolean } | null>(null);
   return (
     <SidebarSlot>
       <button onClick={() => { newTask(); closeMenu(); }} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-[15px] font-medium transition-colors hover:border-nv">
@@ -81,7 +83,7 @@ function TaskList({ engine, active }: { engine: Engine | null; active: string })
                     <StatusDot status={t.status} />
                     <span className="truncate">{t.title}</span>
                   </button>
-                  <button onClick={() => { engine?.runner.remove(t.id); if (t.id === active) newTask(); }} aria-label={`Delete task: ${t.title}`} className="absolute right-1 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded text-faint opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100">
+                  <button onClick={() => setPendingDelete({ id: t.id, title: t.title, running: WORKING.includes(t.status) })} aria-label={`Delete task: ${t.title}`} className="absolute right-1 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded text-faint opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100">
                     <Icon name="trash" className="size-4" />
                   </button>
                 </li>
@@ -90,6 +92,18 @@ function TaskList({ engine, active }: { engine: Engine | null; active: string })
           </section>
         ))}
       </nav>
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete task?"
+          message={<>Are you sure you want to delete <span className="font-medium text-fg">{pendingDelete.title}</span>?{pendingDelete.running ? " It's still running and will be stopped." : ""} Its steps and results will be removed. This can&apos;t be undone.</>}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            engine?.runner.remove(pendingDelete.id);
+            if (pendingDelete.id === active) newTask();
+            setPendingDelete(null);
+          }}
+        />
+      )}
     </SidebarSlot>
   );
 }

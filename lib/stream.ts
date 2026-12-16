@@ -15,6 +15,8 @@ export type ChatMsg = {
   usage?: Usage & { model: string }; // as the provider reported it (absent when it didn't)
   model?: string; // which model answered, when it wasn't the one picked (fallback)
   redacted?: number; // secrets removed from this message before it was sent or saved
+  media?: { kind: "image" | "speech" | "video"; dataUrl: string; prompt: string; by: string; from?: "image" }; // something DevSpace created
+  status?: string; // while creating: what is happening now (not saved)
 };
 
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
@@ -63,6 +65,7 @@ const report = (model: Model, ok: boolean, reason?: string) => {
 /** Expands attachments into what the model can read. Images only go to models that can see them. */
 export function toApi(messages: ChatMsg[], model: Model): ApiMsg[] {
   return messages.map((m) => {
+    if (m.media) return { role: m.role, content: `[Created ${m.media.kind === "image" ? "an image" : m.media.kind === "video" ? "a video" : "speech"} with ${m.media.by} from: "${m.media.prompt}"]` };
     if (!m.attachments?.length) return { role: m.role, content: m.content };
     const files = m.attachments.filter((a) => a.kind === "text").map((a) => `\n\nAttached file ${a.name}:\n\`\`\`\n${a.text}\n\`\`\``).join("");
     const images = m.attachments.filter((a) => a.kind === "image");
@@ -114,7 +117,7 @@ export async function* streamChat({ model, messages: raw, conn, signal, onUsage,
   const direct = model.provider === "ollama" || model.provider === "custom";
   let url = "/api/chat";
   let headers: Record<string, string> = { "Content-Type": "application/json" };
-  let body: Record<string, unknown> = { provider: model.provider, model: model.id, messages, ...(model.provider === "gemini" && conn.geminiKey ? { apiKey: conn.geminiKey } : {}) };
+  let body: Record<string, unknown> = { provider: model.provider, model: model.id, messages, ...(model.provider === "gemini" && conn.geminiKey ? { apiKey: conn.geminiKey } : {}), ...(model.provider === "cloud" ? { cloud: model.endpoint } : {}) };
   const endpoint = model.provider === "custom" ? conn.endpoints.find((e) => e.id === model.endpoint) : undefined;
 
   if (model.provider === "ollama") {

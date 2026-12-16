@@ -2,7 +2,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icons";
 import { Brand } from "./Logo";
@@ -86,7 +86,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <Shell.Provider value={{ slot, topSlot, closeMenu, openSettings: (tab = "account") => setSettings(tab), setBare }}>
       <div className="flex h-dvh">
-        {open && <div className={`fixed inset-0 z-30 bg-black/60 ${bare ? "" : "md:hidden"}`} onClick={closeMenu} aria-hidden />}
+        {open && <div className={`fade-in fixed inset-0 z-30 bg-black/60 ${bare ? "" : "md:hidden"}`} onClick={closeMenu} aria-hidden />}
         <aside
           className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col gap-3 border-r border-line bg-side p-3 transition-[transform,width] duration-300 ${bare ? "" : `md:static md:translate-x-0 ${collapsed ? "md:w-14 md:items-center md:px-2" : "md:w-[260px]"}`} ${open ? "translate-x-0" : "-translate-x-full"}`}
         >
@@ -143,22 +143,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <button onClick={() => setOpen(true)} aria-label="Open menu" className={`absolute left-3 grid size-9 place-items-center rounded-lg border border-line ${bare ? "md:grid md:size-8 md:border-0 md:text-muted md:hover:text-fg" : "md:hidden"}`} title="Chat history and account">
               <Icon name="list" className="size-[18px]" />
             </button>
-            <nav aria-label="Mode" className="flex rounded-full border border-line bg-bg p-1">
-              {MODES.map(({ label, href, match }) => {
-                const active = match.some((m) => pathname.startsWith(m));
-                return (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={closeMenu}
-                    aria-current={active ? "page" : undefined}
-                    className={`rounded-full px-4 py-1.5 text-[15px] font-medium transition-colors sm:px-5 ${active ? "bg-surface-2 text-fg" : "text-muted hover:text-fg"}`}
-                  >
-                    {label}
-                  </Link>
-                );
-              })}
-            </nav>
+            <ModeSwitch pathname={pathname} onNavigate={closeMenu} />
             <div ref={setTopSlot} className="absolute right-3 flex items-center gap-1" />
           </div>
           {children}
@@ -166,5 +151,43 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       </div>
       {settings && <SettingsModal initial={settings} onClose={() => setSettings(null)} />}
     </Shell.Provider>
+  );
+}
+
+/** Chat · Cowork · Code, with a pill that glides to the selected mode. */
+function ModeSwitch({ pathname, onNavigate }: { pathname: string; onNavigate: () => void }) {
+  const nav = useRef<HTMLElement>(null);
+  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
+  const current = MODES.findIndex(({ match }) => match.some((m) => pathname.startsWith(m)));
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el) return;
+    const measure = () => {
+      const link = el.querySelectorAll<HTMLElement>("a")[current];
+      setPill(link ? { left: link.offsetLeft, width: link.offsetWidth } : null);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [current]);
+  return (
+    <nav ref={nav} aria-label="Mode" className="relative flex rounded-full border border-line bg-bg p-1">
+      <span aria-hidden className="mode-pill absolute inset-y-1 rounded-full bg-surface-2" style={pill ? { left: pill.left, width: pill.width } : { opacity: 0 }} />
+      {MODES.map(({ label, href }, i) => {
+        const active = i === current;
+        return (
+          <Link
+            key={href}
+            href={href}
+            onClick={onNavigate}
+            aria-current={active ? "page" : undefined}
+            className={`relative rounded-full px-4 py-1.5 text-[15px] font-medium transition-colors sm:px-5 ${active ? "text-fg" : "text-muted hover:text-fg"}`}
+          >
+            {label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

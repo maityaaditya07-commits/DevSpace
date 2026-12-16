@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { migrateConnections, needsMigration, type Connections } from "./connections";
+import { tasksOf } from "./tasks";
 import { LocalClient } from "./local/client";
 import { BUILTIN_MODELS, findModel, GEMMA_MODELS, type Model, type Power } from "./models";
 import { useServerInfo } from "./server-info";
@@ -42,6 +43,19 @@ export function useModels() {
     const models: Model[] = nvidiaFirst ? [...builtinNvidia, ...builtinOther] : [...builtinOther, ...builtinNvidia];
     for (const id of liveCatalog) {
       if (!models.some((m) => m.id === id)) models.push({ id, label: id.split("/")[1], provider: "nvidia", note: `NVIDIA catalog · ${id.split("/")[0]}`, vision: SEES_IMAGES.test(id) || undefined });
+    }
+    // What each NVIDIA/Gemini model is suited to, and which have a backup host for when NVIDIA is busy.
+    const backed = new Set(server?.backedUp ?? []);
+    for (const m of models) {
+      m.tasks ??= tasksOf(m.id);
+      if (backed.has(m.id) && !m.note.includes("backup")) m.note = `${m.note} · OpenRouter backup`;
+    }
+    // Cloud providers on the server's keys: ready for everyone, nothing to set up.
+    for (const c of server?.cloud ?? []) {
+      for (const cm of c.models) {
+        const label = cm.id.includes("/") ? cm.id.slice(cm.id.lastIndexOf("/") + 1) : cm.id;
+        models.push({ id: cm.id, label, provider: "cloud", endpoint: c.id, note: c.name, tasks: cm.tasks, contextTokens: cm.contextTokens, vision: cm.tasks.includes("vision") || undefined });
+      }
     }
     // Your own endpoints, each model labelled with where it runs.
     for (const e of conn.endpoints) {
