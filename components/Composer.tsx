@@ -100,6 +100,12 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
         className="block max-h-[220px] min-h-14 w-full resize-none bg-transparent px-5 pb-1 pt-4 text-[17px] leading-7 outline-none placeholder:text-faint"
       />
       {problem && <p role="status" className="px-5 pb-1 text-sm text-muted">{problem}</p>}
+      {dictation.error && (
+        <p role="alert" className="flex items-start gap-2 px-5 pb-1 text-sm text-muted">
+          <span className="flex-1">{dictation.error}</span>
+          <button onClick={dictation.clearError} aria-label="Dismiss" className="text-faint hover:text-fg"><Icon name="x" className="size-4" /></button>
+        </p>
+      )}
 
       <div className="flex items-center gap-1 px-2.5 pb-2.5 pt-1">
         <button onClick={() => picker.current?.click()} disabled={attachments.length >= MAX_FILES} aria-label="Add files or photos" title="Add files or photos" className={`${tool} disabled:opacity-40`}>
@@ -117,9 +123,35 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
         </button>}
         {extraLeft}
         <div className="flex-1" />
-        {dictation.supported && (
-          <button onClick={dictation.toggle} aria-pressed={dictation.listening} aria-label={dictation.listening ? "Stop dictation" : "Dictate"} className={`${tool} ${dictation.listening ? "!text-nv-text breathe" : ""}`}>
-            <Icon name="mic" />
+        {dictation.state === "recording" && (
+          <span className="flex items-center gap-2 text-sm text-muted" role="status" aria-live="polite">
+            <span className="size-2 rounded-full bg-red-500 breathe" aria-hidden />
+            <span className="tabular-nums">{Math.floor(dictation.seconds / 60)}:{String(dictation.seconds % 60).padStart(2, "0")}</span>
+            <span className="h-1.5 w-12 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+              <span className="block h-full bg-nv transition-[width] duration-100" style={{ width: `${Math.round(dictation.level * 100)}%` }} />
+            </span>
+            <button onClick={dictation.cancel} aria-label="Cancel dictation" title="Cancel (discard the recording)" className="grid size-7 place-items-center rounded-lg text-faint hover:bg-surface-2 hover:text-fg">
+              <Icon name="x" className="size-4" />
+            </button>
+          </span>
+        )}
+        {dictation.state === "transcribing" && (
+          <span className="flex items-center gap-2 text-sm text-muted" role="status" aria-live="polite">
+            <span className="shimmer">Transcribing…</span>
+            <button onClick={dictation.cancel} aria-label="Cancel transcription" className="grid size-7 place-items-center rounded-lg text-faint hover:bg-surface-2 hover:text-fg">
+              <Icon name="x" className="size-4" />
+            </button>
+          </span>
+        )}
+        {dictation.supported && dictation.state !== "transcribing" && (
+          <button
+            onClick={dictation.toggle}
+            aria-pressed={dictation.listening}
+            aria-label={dictation.listening ? "Stop and transcribe" : "Dictate"}
+            title={dictation.listening ? "Stop and transcribe" : "Dictate (speak, then edit the text before sending)"}
+            className={`${tool} ${dictation.listening ? "!text-nv-text" : ""}`}
+          >
+            <Icon name={dictation.listening ? "check" : "mic"} />
           </button>
         )}
         <ModelPicker mode={mode} />

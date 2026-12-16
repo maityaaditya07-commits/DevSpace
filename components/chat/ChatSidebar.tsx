@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { SidebarSlot, useShell } from "@/components/AppShell";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { Icon, type IconName } from "@/components/Icons";
 import { deleteChat, newChat, openChat, toggleStar, useChatActive, useChats } from "@/lib/chats";
 import { groupByDate } from "@/lib/ui";
@@ -18,6 +19,7 @@ export default function ChatSidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { closeMenu } = useShell();
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   const chats = useChats();
   const active = useChatActive();
   const [query, setQuery] = useState("");
@@ -71,10 +73,7 @@ export default function ChatSidebar() {
                       <Icon name="star" className="size-4" />
                     </button>
                     <button
-                      onClick={() => {
-                        deleteChat(c.id);
-                        if (c.id === active) newChat();
-                      }}
+                      onClick={() => setPendingDelete({ id: c.id, title: c.title })}
                       aria-label={`Delete chat: ${c.title}`}
                       className="grid size-7 place-items-center rounded text-faint hover:text-fg"
                     >
@@ -88,6 +87,18 @@ export default function ChatSidebar() {
           </section>
         ))}
       </nav>
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete chat?"
+          message={<>Are you sure you want to delete <span className="font-medium text-fg">{pendingDelete.title}</span>? This can&apos;t be undone.</>}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            deleteChat(pendingDelete.id);
+            if (pendingDelete.id === active) newChat();
+            setPendingDelete(null);
+          }}
+        />
+      )}
     </SidebarSlot>
   );
 }

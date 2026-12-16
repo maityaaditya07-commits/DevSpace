@@ -157,6 +157,16 @@ describe("server health checks", () => {
     assert.equal(out["m/59"].state, "unknown");
   });
 
+  test("an overloaded model is asked once more; if it stays busy it's down for 5 minutes, not 30", async () => {
+    let calls = 0;
+    const recovers = (async () => (++calls === 1 ? new Response("Overloaded", { status: 503 }) : new Response("{}"))) as typeof fetch;
+    assert.equal((await probeModel("u", "k", "a/b", { fetcher: recovers, retryDelayMs: 1 })).state, "ok");
+    assert.equal(calls, 2);
+    const busy = await probeModel("u", "k", "a/b", { fetcher: (async () => new Response("Overloaded", { status: 503 })) as typeof fetch, retryDelayMs: 1 });
+    assert.equal(busy.state, "down");
+    assert.equal(busy.retryAfterMs, 5 * 60_000);
+  });
+
   test("a timeout is down but only for 5 minutes", async () => {
     const h = await probeModel("u", "k", "a/b", { timeoutMs: 10, now: () => 0, fetcher: ((_u: RequestInfo | URL, i?: RequestInit) => new Promise((_r, rej) => i?.signal?.addEventListener("abort", () => rej(i.signal!.reason)))) as typeof fetch });
     assert.equal(h.state, "down");
