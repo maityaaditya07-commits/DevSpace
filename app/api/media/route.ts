@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { crossSite, guard } from "@/lib/guard";
+import { crossSite, protect } from "@/lib/guard";
 import { createMedia, MediaError, mediaOptions, providerById } from "@/lib/media";
 
 /** What can be created on this server (never the keys). */
@@ -13,7 +13,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as { option?: unknown; prompt?: unknown; voice?: unknown } | null;
   if (!body || typeof body.option !== "string" || typeof body.prompt !== "string") return new Response("Bad request", { status: 400 });
-  const refused = guard(req, providerById(body.option)?.capabilities.includes("image") ? "image" : "speech");
+  const refused = await protect(req, providerById(body.option)?.capabilities.includes("image") ? "image" : "speech");
   if (refused) return refused;
   try {
     const { bytes, type } = await createMedia({ option: body.option, prompt: body.prompt, voice: typeof body.voice === "string" ? body.voice : undefined }, { signal: req.signal });

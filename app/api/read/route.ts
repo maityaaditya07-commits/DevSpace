@@ -1,10 +1,10 @@
-import { guard } from "@/lib/guard";
+import { protect } from "@/lib/guard";
 import { readPage, ReadError } from "@/lib/webread";
 
 // Reads one public web page for research (Cowork's web_read tool). The checks are in lib/webread.ts:
 // public http(s) addresses only (every redirect re-checked), robots.txt, no credentials, size and time limits.
 export async function POST(req: Request) {
-  const refused = guard(req, "read");
+  const refused = await protect(req, "read");
   if (refused) return refused;
   const body = (await req.json().catch(() => null)) as { url?: unknown } | null;
   const url = typeof body?.url === "string" ? body.url.trim().slice(0, 2000) : "";

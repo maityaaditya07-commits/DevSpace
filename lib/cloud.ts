@@ -17,6 +17,11 @@ export type CloudProvider = {
    * The catalog then asks one model for a single token (free) and offers nothing while that answer comes back.
    */
   noAllowance?: RegExp;
+  /**
+   * Off unless this server setting is "1": the provider is kept in the code but DevSpace never contacts it
+   * (no model list, no checks, no chats). For hosts that currently give this account nothing free.
+   */
+  optIn?: string;
 };
 
 // Free only: each has a free tier (or free models) that needs an account but no payment. Paid-only hosts are left
@@ -28,7 +33,7 @@ export const CLOUD: CloudProvider[] = [
   { id: "cerebras", name: "Cerebras", env: "CEREBRAS_API_KEY", base: "https://api.cerebras.ai/v1" },
   { id: "sambanova", name: "SambaNova", env: "SAMBANOVA_API_KEY", base: "https://api.sambanova.ai/v1" },
   { id: "mistral", name: "Mistral", env: "MISTRAL_API_KEY", base: "https://api.mistral.ai/v1" },
-  { id: "zai", name: "Z.ai (GLM)", env: "ZAI_API_KEY", base: "https://api.z.ai/api/paas/v4", offer: (id) => /-flash$/i.test(id), noAllowance: /insufficient balance|no resource package|recharge|"1113"/i }, // only plain "-flash" models are free ("flashx" is paid)
+  { id: "zai", name: "Z.ai (GLM)", env: "ZAI_API_KEY", base: "https://api.z.ai/api/paas/v4", offer: (id) => /-flash$/i.test(id), noAllowance: /insufficient balance|no resource package|recharge|"1113"/i, optIn: "ZAI_ENABLED" }, // only plain "-flash" models are free ("flashx" is paid). Off: the account had no free allowance (Dec 2026); set ZAI_ENABLED=1 to turn it back on
   { id: "cohere", name: "Cohere", env: "COHERE_API_KEY", base: "https://api.cohere.ai/compatibility/v1" },
   // Hugging Face's chat models are left out on purpose: they bill a tiny monthly credit on free accounts, so
   // offering ~100 of them would use it up quickly. HF_TOKEN is used for video only (lib/video.ts).
@@ -51,7 +56,9 @@ export function cloudBase(p: CloudProvider, env: Record<string, string | undefin
   const acct = env[p.account.env]?.trim() || "";
   return p.account.pattern.test(acct) ? p.base.replace("{account}", acct) : null;
 }
-export const configuredClouds = (env: Record<string, string | undefined> = process.env) => CLOUD.filter((p) => cloudKey(p, env) && cloudBase(p, env));
+/** False for a provider that is switched off (see `optIn`): nothing may contact it. */
+export const cloudEnabled = (p: CloudProvider, env: Record<string, string | undefined> = process.env) => !p.optIn || env[p.optIn]?.trim() === "1";
+export const configuredClouds = (env: Record<string, string | undefined> = process.env) => CLOUD.filter((p) => cloudEnabled(p, env) && cloudKey(p, env) && cloudBase(p, env));
 export const cloudById = (id: unknown) => CLOUD.find((p) => p.id === id) ?? null;
 
 export type CloudModel = { id: string; contextTokens: number | null };
@@ -80,6 +87,7 @@ const catalogs = new Map<string, { at: number; models: CloudModel[] }>();
 
 /** The provider's offered chat models (cached for an hour; the last good list, or empty, when it can't be reached). */
 export async function cloudCatalog(p: CloudProvider, key: string, o: { fetcher?: typeof fetch; now?: () => number } = {}): Promise<CloudModel[]> {
+  if (!cloudEnabled(p)) return []; // switched off: never contacted
   const now = (o.now ?? Date.now)();
   const cached = catalogs.get(p.id);
   if (cached && now - cached.at < HOUR) return cached.models;

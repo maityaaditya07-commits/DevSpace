@@ -1,6 +1,6 @@
 import type { Connections } from "./settings";
 import type { Proposal } from "./memory-core";
-import type { Model } from "./models";
+import type { Model, Power } from "./models";
 import { keysOf, redactSecrets } from "./secrets";
 
 export type Attachment = { name: string; kind: "text" | "image"; text?: string; dataUrl?: string };
@@ -94,6 +94,7 @@ type Request = {
   messages: ApiMsg[];
   conn: Connections;
   signal?: AbortSignal;
+  power?: Power; // the user's power level; the server turns it into a model's own effort setting where one exists
   onUsage?: (usage: Usage) => void; // only called when the provider reports token counts
   onFinish?: (reason: string | null) => void; // "stop", "length" (cut off at the output limit), ...
 };
@@ -114,12 +115,12 @@ export function scrubMessages(messages: ApiMsg[], conn: Connections): ApiMsg[] {
  * Yields text chunks. Ollama and your own endpoints are called from the browser (your keys never pass through the
  * server); Gemini and NVIDIA go through /api/chat, where NVIDIA always uses the server's key.
  */
-export async function* streamChat({ model, messages: raw, conn, signal, onUsage, onFinish }: Request) {
+export async function* streamChat({ model, messages: raw, conn, signal, power, onUsage, onFinish }: Request) {
   const messages = scrubMessages(raw, conn);
   const direct = model.provider === "ollama" || model.provider === "custom";
   let url = "/api/chat";
   let headers: Record<string, string> = { "Content-Type": "application/json" };
-  let body: Record<string, unknown> = { provider: model.provider, model: model.id, messages, ...(model.provider === "gemini" && conn.geminiKey ? { apiKey: conn.geminiKey } : {}), ...(model.provider === "cloud" ? { cloud: model.endpoint } : {}) };
+  let body: Record<string, unknown> = { provider: model.provider, model: model.id, messages, ...(model.provider === "gemini" && conn.geminiKey ? { apiKey: conn.geminiKey } : {}), ...(model.provider === "cloud" ? { cloud: model.endpoint } : {}), ...(power ? { power } : {}) };
   const endpoint = model.provider === "custom" ? conn.endpoints.find((e) => e.id === model.endpoint) : undefined;
 
   if (model.provider === "ollama") {
@@ -161,6 +162,7 @@ export async function* streamChat({ model, messages: raw, conn, signal, onUsage,
     if (/DEGRADED/i.test(detail)) report(model, false, "Paused by the provider (degraded)");
     else if (res.status === 404) report(model, false, "Not offered by the provider");
     else if (res.status === 503) report(model, false, "Overloaded right now");
+    if (res.status === 401 && res.headers.has("x-devspace-auth")) throw new ConnectionError(detail || "Sign in again to keep using DevSpace.");
     if (res.status === 429 && res.headers.has("x-devspace-limit")) throw new UsageLimitError(detail || "You've reached DevSpace's usage limit. Try again later.");
     if (res.status === 401 || res.status === 403) throw new ConnectionError(message);
     if (res.status === 429) throw new RateLimitError(message, retry ? (/^\d+$/.test(retry) ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now()) || null) : null);

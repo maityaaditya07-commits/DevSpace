@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Brand } from "./Logo";
 import ThemeToggle from "./ThemeToggle";
 import { signInEmail, signInOAuth, signUpEmail, type OAuthProvider } from "@/lib/auth";
+import { oauthProviders, supabaseConfigured } from "@/lib/supabase";
 
 const GoogleIcon = () => (
   <svg viewBox="0 0 48 48" className="size-5" aria-hidden>
@@ -25,6 +26,9 @@ const OAUTH: { id: OAuthProvider; label: string; Icon: () => React.JSX.Element }
   { id: "google", label: "Continue with Google", Icon: GoogleIcon },
   { id: "github", label: "Continue with GitHub", Icon: GitHubIcon },
 ];
+
+// Without real accounts (local use) both buttons work as before; with Supabase, only the providers turned on there.
+const oauth = supabaseConfigured() ? OAUTH.filter((o) => oauthProviders().includes(o.id)) : OAUTH;
 
 const field = "mt-1.5 h-11 w-full rounded-lg border border-line bg-bg px-3 outline-none focus:border-nv";
 
@@ -66,8 +70,8 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
           {signup ? "Create your account" : "Welcome back"}
         </h1>
 
-        <div className="mt-8 space-y-3">
-          {OAUTH.map(({ id, label, Icon }) => (
+        {oauth.length > 0 && <div className="mt-8 space-y-3">
+          {oauth.map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
@@ -79,13 +83,17 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
               {label}
             </button>
           ))}
-        </div>
+        </div>}
 
-        <div className="my-6 flex items-center gap-4 text-sm text-faint">
-          <span className="h-px flex-1 bg-line" />
-          or use email
-          <span className="h-px flex-1 bg-line" />
-        </div>
+        {oauth.length > 0 ? (
+          <div className="my-6 flex items-center gap-4 text-sm text-faint">
+            <span className="h-px flex-1 bg-line" />
+            or use email
+            <span className="h-px flex-1 bg-line" />
+          </div>
+        ) : (
+          <div className="h-8" />
+        )}
 
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           <label className="block text-sm text-muted">
