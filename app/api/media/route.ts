@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { crossSite, protect } from "@/lib/guard";
-import { createMedia, MediaError, mediaOptions, providerById } from "@/lib/media";
+import { createImage, createMedia, MediaError, mediaOptions, providerById } from "@/lib/media";
 
 /** What can be created on this server (never the keys). */
 export async function GET(req: Request) {
@@ -16,6 +16,10 @@ export async function POST(req: Request) {
   const refused = await protect(req, providerById(body.option)?.capabilities.includes("image") ? "image" : "speech");
   if (refused) return refused;
   try {
+    if (providerById(body.option)?.capabilities.includes("image")) {
+      const { bytes, type, by } = await createImage({ option: body.option, prompt: body.prompt }, { signal: req.signal });
+      return new Response(bytes as unknown as BodyInit, { headers: { "Content-Type": type, "Cache-Control": "no-store", "X-DevSpace-By": encodeURIComponent(by) } });
+    }
     const { bytes, type } = await createMedia({ option: body.option, prompt: body.prompt, voice: typeof body.voice === "string" ? body.voice : undefined }, { signal: req.signal });
     return new Response(bytes as unknown as BodyInit, { headers: { "Content-Type": type, "Cache-Control": "no-store" } });
   } catch (e) {

@@ -125,6 +125,27 @@ export function usable(id: string, capability: Capability, e: Env = process.env)
   return p;
 }
 
+/**
+ * Creates an image with the chosen option, and when that one is limited or down, with the next image option that
+ * is set up and not known to be failing. `by` names the one that made it. User errors (bad prompt) never hop.
+ */
+export async function createImage(req: { option: string; prompt: string }, o: { fetcher?: typeof fetch; signal?: AbortSignal; e?: Env; now?: number } = {}): Promise<{ bytes: Uint8Array; type: string; by: string }> {
+  const e = o.e ?? process.env;
+  const others = mediaOptions(e, o.now).filter((x) => x.id !== req.option && x.capabilities.includes("image") && x.status === "available");
+  const order = [req.option, ...others.map((x) => x.id)];
+  let first: unknown;
+  for (const id of order) {
+    try {
+      const made = await createMedia({ option: id, prompt: req.prompt }, o);
+      return { ...made, by: providerById(id)!.name };
+    } catch (err) {
+      if (o.signal?.aborted || !(err instanceof MediaError) || err.status < 409 || err.status === 413) throw err;
+      first ??= err;
+    }
+  }
+  throw first;
+}
+
 /** Creates one image or one speech clip. Returns the bytes and their type. */
 export async function createMedia(req: { option: string; prompt: string; voice?: string }, o: { fetcher?: typeof fetch; signal?: AbortSignal; e?: Env } = {}): Promise<{ bytes: Uint8Array; type: string }> {
   const f = o.fetcher ?? fetch;
@@ -143,10 +164,29 @@ export async function createMedia(req: { option: string; prompt: string; voice?:
 
   if (p.id === "pollinations") {
     const seed = Math.floor(Math.random() * 1e9);
-    const res = await f(`${p.endpoint}/${encodeURIComponent(prompt)}?width=1024&height=1024&nologo=true&seed=${seed}`, { signal });
+    // With a free key (POLLINATIONS_API_KEY) its own limits apply; without one, every caller on this server's
+    // network shares one anonymous allowance (about 1 image every 45 seconds).
+    const key = e.POLLINATIONS_API_KEY?.trim();
+    const url = key
+      ? `https://gen.pollinations.ai/image/${encodeURIComponent(prompt)}?model=flux&width=1024&height=1024&nologo=true&seed=${seed}`
+      : `${p.endpoint}/${encodeURIComponent(prompt)}?width=1024&height=1024&nologo=true&seed=${seed}`;
+    const ask = () => f(url, { signal, ...(key ? { headers: { Authorization: `Bearer ${key}` } } : {}) });
+    let res = await ask();
+    if (res.status === 503 || res.status === 502) {
+      // Busy for a moment (seen often on the free service): one more try after a short pause.
+      await res.body?.cancel().catch(() => {});
+      await new Promise((r) => setTimeout(r, o.fetcher ? 0 : 2500));
+      res = await ask();
+    }
     const type = res.headers.get("content-type") ?? "";
-    if (res.status === 429 || res.status === 402) throw fail("rate-limited", "Pollinations' free limit was reached (about 1 image a minute). Try again shortly.", 429, retryAfter(res) ?? 60_000);
-    if (!res.ok || !type.startsWith("image/")) throw fail("unavailable", `Pollinations couldn't create the image (${res.status}).`, 502);
+    if (!type.startsWith("image/")) {
+      const detail = await res.text().catch(() => "");
+      const wait = /retry after (\d+)\s*s/i.exec(detail)?.[1];
+      if (res.status === 429 || res.status === 402 || /FREE_LIMIT|rate limit/i.test(detail)) throw fail("rate-limited", `Pollinations' free limit was reached${key ? "" : " (one image every 45 seconds for everyone on this server)"}. Try again ${wait ? `in ${wait} seconds` : "shortly"}.`, 429, wait ? Number(wait) * 1000 : (retryAfter(res) ?? 45_000));
+      if (res.status === 401 || res.status === 403) throw fail("unavailable", "Pollinations refused the server's key (POLLINATIONS_API_KEY).", 502);
+      throw fail("unavailable", `Pollinations couldn't create the image (${res.status}). It may be busy; try again shortly.`, 502);
+    }
+    if (!res.ok) throw fail("unavailable", `Pollinations couldn't create the image (${res.status}).`, 502);
     recordOutcome(p.id, "ok");
     return { bytes: new Uint8Array(await res.arrayBuffer()), type };
   }
@@ -156,8 +196,11 @@ export async function createMedia(req: { option: string; prompt: string; voice?:
     const base = cloudBase(cf, e)!.replace(/\/ai\/v1$/, "/ai/run");
     const res = await f(`${base}/${p.models[0]}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${cloudKey(cf, e)}` }, body: JSON.stringify({ prompt, steps: 6 }), signal });
     if (res.status === 429) throw fail("rate-limited", "Cloudflare's free daily allowance is used up. It resets daily.", 429, 60 * 60_000);
-    const j = (await res.json().catch(() => null)) as { result?: { image?: string }; errors?: { message?: string }[] } | null;
-    if (!res.ok || !j?.result?.image) throw fail("unavailable", `Cloudflare couldn't create the image${j?.errors?.[0]?.message ? `: ${j.errors[0].message}` : ` (${res.status})`}.`, 502);
+    const j = (await res.json().catch(() => null)) as { result?: { image?: string }; errors?: { code?: number; message?: string }[] } | null;
+    const why = j?.errors?.[0];
+    if (why?.code === 10000 || res.status === 401 || res.status === 403) throw fail("unavailable", "Cloudflare refused the server's token. In Cloudflare, check that CLOUDFLARE_API_TOKEN has Workers AI access and no IP address filter (hosts like Vercel change addresses).", 502);
+    if (/allowance|neurons|quota|limit/i.test(why?.message ?? "")) throw fail("rate-limited", "Cloudflare's free daily allowance is used up. It resets daily.", 429, 60 * 60_000);
+    if (!res.ok || !j?.result?.image) throw fail("unavailable", `Cloudflare couldn't create the image${why?.message ? `: ${why.message}` : ` (${res.status})`}.`, 502);
     recordOutcome(p.id, "ok");
     return { bytes: b64(j.result.image), type: "image/jpeg" };
   }

@@ -222,3 +222,44 @@ describe("video jobs (against a fake Gradio Space)", () => {
     assert.equal(sameHost("https://lightricks-ltx-video-distilled.hf.space.evil.example/x", host), false);
   });
 });
+
+import { createImage as makeImage } from "../lib/media";
+
+describe("image creation keeps working when one free service is limited", () => {
+  const env = { CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef", CLOUDFLARE_API_TOKEN: "tok" };
+  const jpeg = () => new Response(new Uint8Array([255, 216, 255]), { headers: { "Content-Type": "image/jpeg" } });
+  beforeEach(() => resetMediaHealth());
+
+  test("Pollinations' shared limit hands the request to Cloudflare, which is named as the maker", async () => {
+    const asked: string[] = [];
+    const fetcher = (async (url: string) => {
+      asked.push(new URL(String(url)).host);
+      if (String(url).includes("pollinations")) return new Response('{"status":402,"error":{"code":"FREE_LIMIT","message":"Free limit reached: 1 image every 45 seconds per network. Retry after 32s"}}', { status: 402, headers: { "Content-Type": "application/json" } });
+      return Response.json({ result: { image: Buffer.from([1, 2, 3]).toString("base64") } });
+    }) as unknown as typeof fetch;
+    const r = await makeImage({ option: "pollinations", prompt: "an apple" }, { fetcher, e: env });
+    assert.equal(r.by, "FLUX.1 schnell");
+    assert.deepEqual(asked, ["image.pollinations.ai", "api.cloudflare.com"]);
+  });
+
+  test("a Cloudflare token refused (IP filter) says what to fix, then Pollinations steps in", async () => {
+    const fetcher = (async (url: string) => String(url).includes("cloudflare") ? Response.json({ success: false, errors: [{ code: 10000, message: "Authentication error" }] }, { status: 401 }) : jpeg()) as unknown as typeof fetch;
+    const r = await makeImage({ option: "cloudflare-flux", prompt: "an apple" }, { fetcher, e: env });
+    assert.equal(r.by, "Sana");
+    await assert.rejects(makeImage({ option: "cloudflare-flux", prompt: "an apple" }, { fetcher: (async () => Response.json({ errors: [{ code: 10000, message: "Authentication error" }] }, { status: 401 })) as unknown as typeof fetch, e: env }), /IP address filter/);
+  });
+
+  test("with POLLINATIONS_API_KEY the keyed endpoint is used with the key as a bearer token", async () => {
+    let seen: { url: string; auth?: string } | null = null;
+    const fetcher = (async (url: string, init?: RequestInit) => { seen = { url: String(url), auth: (init?.headers as Record<string, string> | undefined)?.Authorization }; return jpeg(); }) as unknown as typeof fetch;
+    await makeImage({ option: "pollinations", prompt: "an apple" }, { fetcher, e: { POLLINATIONS_API_KEY: "sk_test" } });
+    assert.match(seen!.url, /^https:\/\/gen\.pollinations\.ai\/image\/an%20apple\?model=flux/);
+    assert.equal(seen!.auth, "Bearer sk_test");
+  });
+
+  test("a bad prompt is not passed to another service", async () => {
+    let calls = 0;
+    await assert.rejects(makeImage({ option: "pollinations", prompt: "   " }, { fetcher: (async () => { calls++; return jpeg(); }) as unknown as typeof fetch, e: env }), /Describe/);
+    assert.equal(calls, 0);
+  });
+});

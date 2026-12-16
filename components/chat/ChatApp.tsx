@@ -208,6 +208,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
     const fail = async (res: Response) => { throw new Error((await res.text().catch(() => "")) || `Creating failed (${res.status}).`); };
     try {
       let blob: Blob;
+      let madeBy: string | null = null; // the image service that made it (another one steps in when the chosen one is busy)
       if (choice.kind === "video") {
         const res = await fetch("/api/media/video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ option: choice.option.id, prompt: clean.text, image: image?.dataUrl ?? null }), signal: ctrl.signal });
         if (!res.ok) await fail(res);
@@ -230,6 +231,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
       } else {
         const res = await fetch("/api/media", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ option: choice.option.id, prompt: clean.text, voice }), signal: ctrl.signal });
         if (!res.ok) await fail(res);
+        madeBy = res.headers.get("x-devspace-by");
         blob = await res.blob();
       }
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -238,7 +240,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
         r.onerror = () => reject(new Error("Could not read the result."));
         r.readAsDataURL(blob);
       });
-      reply = { role: "assistant", content: "", media: { kind: choice.kind, dataUrl, prompt: clean.text, by: choice.option.name, from: image ? "image" : undefined } };
+      reply = { role: "assistant", content: "", media: { kind: choice.kind, dataUrl, prompt: clean.text, by: madeBy ? decodeURIComponent(madeBy) : choice.option.name, from: image ? "image" : undefined } };
     } catch (e) {
       if (!ctrl.signal.aborted) reply = { role: "assistant", content: (e as Error).message, failed: true };
     } finally {
