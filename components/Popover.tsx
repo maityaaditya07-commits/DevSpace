@@ -15,11 +15,32 @@ export default function Popover({ trigger, children, className = "w-72", align =
   const root = useRef<HTMLDivElement>(null);
   // The panel never runs off the window: it gets at most the space between the trigger and the window's edge.
   const [maxH, setMaxH] = useState<number | null>(null);
+  const [shift, setShift] = useState(0); // horizontal nudge that keeps the panel inside the window
+  const panel = useRef<HTMLDivElement>(null);
+  // Once its opening animation is over (and the page around it has settled), correct the nudge from where the
+  // panel really is.
+  const settle = () => {
+    const el = panel.current;
+    if (!el) return;
+    const pr = el.getBoundingClientRect();
+    const current = parseFloat(el.style.translate) || 0;
+    const base = pr.left - current;
+    const over = base + pr.width - (document.documentElement.clientWidth - 8);
+    setShift(over > 0 ? -over : base < 8 ? 8 - base : 0);
+  };
   useLayoutEffect(() => {
     if (!open || !root.current) return;
     const fit = () => {
       const r = root.current?.getBoundingClientRect();
       if (r) setMaxH(Math.max(160, Math.floor((up ? r.top : window.innerHeight - r.bottom) - 16)));
+      const el = panel.current;
+      if (r && el) {
+        // Layout positions (not getBoundingClientRect): the opening animation scales the panel for a moment.
+        const base = r.left + el.offsetLeft; // where it sits without a nudge
+        const over = base + el.offsetWidth - (document.documentElement.clientWidth - 8);
+        const next = over > 0 ? -over : base < 8 ? 8 - base : 0;
+        setShift(next);
+      }
     };
     fit();
     window.addEventListener("resize", fit);
@@ -46,7 +67,9 @@ export default function Popover({ trigger, children, className = "w-72", align =
       {open && (
         <div
           className={`popover absolute z-40 overflow-y-auto rounded-2xl border border-line bg-bg p-1.5 shadow-2xl shadow-black/30 ${className} ${align === "right" ? "right-0" : "left-0"} ${up ? "bottom-full mb-2" : "top-full mt-2"}`}
-          style={maxH ? { maxHeight: maxH } : undefined}
+          ref={panel}
+          onAnimationEnd={settle}
+          style={{ ...(maxH ? { maxHeight: maxH } : {}), ...(shift ? { translate: `${shift}px 0` } : {}) }}
         >
           {children(() => setOpen(false))}
         </div>

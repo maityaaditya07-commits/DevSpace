@@ -1,5 +1,5 @@
 // Which model does which job. Pure: the inputs are the models, which ones are connected, and the user's choices.
-import { findModel, pickId, type Model, type Power, type Tier } from "./models";
+import { findModel, pickId, type Model, type Power, type Task, type Tier } from "./models";
 
 export type ModeName = "chat" | "cowork" | "code";
 /** answer/execute: the main work; plan: planning steps; light: titles, summaries, compression, editor help. */
@@ -38,16 +38,24 @@ const ORDER: Record<TaskKind, Tier[]> = {
 
 export function tierOf(m: Model, input: Pick<RouteInput, "routing" | "defaultTiers">): Tier {
   // Per connection first (the same model name can come from several), then by name (older settings), then the default.
-  return input.routing.tiers[pickId(m)] ?? input.routing.tiers[m.id] ?? input.defaultTiers[m.id] ?? "standard";
+  const set = input.routing.tiers[pickId(m)] ?? input.routing.tiers[m.id] ?? input.defaultTiers[m.id];
+  if (set) return set;
+  // Not set: from what the model is built for ("Lite"/"Mini" models are light, reasoning models strong).
+  if (m.tasks?.includes("fast")) return "light";
+  if (m.tasks?.includes("reasoning")) return "strong";
+  return "standard";
 }
 
 export function route(task: TaskKind, mode: ModeName, input: RouteInput): Route {
   const { models, available, routing, power } = input;
   const usable = models.filter(available);
   const byId = (id: string | null) => findModel(models, id);
+  // Within a tier, a model built for the job comes first: coding models for Code, reasoning ones for planning.
+  const want: Task | null = task === "light" ? "fast" : task === "plan" ? "reasoning" : mode === "code" ? "coding" : null;
   const bestOf = (tiers: Tier[]) => {
     for (const t of tiers) {
-      const m = usable.find((x) => tierOf(x, input) === t);
+      const inTier = usable.filter((x) => tierOf(x, input) === t);
+      const m = (want && inTier.find((x) => x.tasks?.includes(want))) || inTier[0];
       if (m) return m;
     }
     return usable[0] ?? null;

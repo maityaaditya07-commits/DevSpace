@@ -9,6 +9,11 @@ const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 
 export async function detectCapabilities(model: Model, conn: Connections, fetcher: typeof fetch = (...a) => fetch(...a)): Promise<Detected> {
   const at = Date.now();
   try {
+    // Cloud providers report context sizes in their model lists, which the server passes on.
+    if (model.provider === "cloud") {
+      const ctx = model.contextTokens ?? null;
+      return { contextTokens: ctx, outputTokens: null, source: ctx ? "provider" : null, checkedAt: at, note: ctx ? undefined : "The provider's model list has no context size." };
+    }
     if (model.provider === "gemini" || model.provider === "nvidia") {
       const res = await fetcher("/api/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: model.provider, model: model.id, ...(model.provider === "gemini" && conn.geminiKey ? { apiKey: conn.geminiKey } : {}) }) });
       const j = (await res.json().catch(() => ({}))) as { contextTokens?: unknown; outputTokens?: unknown; note?: string };

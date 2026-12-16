@@ -1,5 +1,6 @@
 import { BUILTIN_MODELS, GEMMA_MODELS } from "@/lib/models";
-import { nvidiaBase, nvidiaCatalog, redactAccount, serverNvidiaKey } from "@/lib/nvidia";
+import { cloudBase, cloudById, cloudCatalog, cloudKey, openRouterTwin } from "@/lib/cloud";
+import { MODEL_ID_LOOSE, nvidiaBase, nvidiaCatalog, redactAccount, serverNvidiaKey } from "@/lib/nvidia";
 
 // Fixed hosts only: this route never fetches a URL chosen by the client. NVIDIA's can be changed by the server's
 // own configuration (NVIDIA_BASE_URL, for a self-hosted NIM), never by a request.
@@ -8,9 +9,9 @@ const endpoint = (provider: "gemini" | "nvidia") =>
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
-  const { provider, model, messages, apiKey } = body ?? {};
+  const { provider, model, messages, apiKey, cloud } = body ?? {};
 
-  if ((provider !== "gemini" && provider !== "nvidia") || typeof model !== "string" || !Array.isArray(messages)) {
+  if ((provider !== "gemini" && provider !== "nvidia" && provider !== "cloud") || typeof model !== "string" || !Array.isArray(messages)) {
     return new Response("Bad request", { status: 400 });
   }
   if (JSON.stringify(messages).length > 12_000_000) return new Response("Request too large", { status: 413 });
@@ -22,7 +23,17 @@ export async function POST(req: Request) {
   }
   if (provider === "nvidia" && !/^[\w.-]+\/[\w.:-]+$/.test(model)) return new Response("Bad model id", { status: 400 });
 
-  const key = own || (provider === "gemini" ? (model.startsWith("gemma-") ? process.env.GEMMA_API_KEY?.trim() || process.env.GEMINI_API_KEY : process.env.GEMINI_API_KEY) : serverNvidiaKey());
+  // A cloud provider on the server's key: a fixed address, and only models it lists (and DevSpace offers).
+  const cloudP = provider === "cloud" ? cloudById(cloud) : null;
+  if (provider === "cloud") {
+    if (!cloudP || !MODEL_ID_LOOSE.test(model)) return new Response("Bad request", { status: 400 });
+    const ck = cloudKey(cloudP);
+    if (!ck || !cloudBase(cloudP)) return new Response(`${cloudP.name} isn't set up on this server`, { status: 401 });
+    const listed = await cloudCatalog(cloudP, ck);
+    if (listed.length && !listed.some((m) => m.id === model)) return new Response("Model not allowed", { status: 400 });
+  }
+
+  const key = cloudP ? cloudKey(cloudP) : own || (provider === "gemini" ? (model.startsWith("gemma-") ? process.env.GEMMA_API_KEY?.trim() || process.env.GEMINI_API_KEY : process.env.GEMINI_API_KEY) : serverNvidiaKey());
   if (!key) return new Response("Missing API key", { status: 401 });
   // The server's NVIDIA key may only be used with models NVIDIA lists for chat (or the built-in ones).
   // If the catalog endpoint timed out (empty list), allow valid model IDs so NVIDIA itself validates them.
@@ -40,12 +51,14 @@ export async function POST(req: Request) {
 
   // TODO: per-user daily cap for the shared Gemini key (needs a database; see README).
   let upstream!: Response;
+  let via = "";
+  let target = { url: cloudP ? `${cloudBase(cloudP)}/chat/completions` : endpoint(provider as "gemini" | "nvidia"), key, model };
   const send = (usage: boolean) =>
-    fetch(endpoint(provider), {
+    fetch(target.url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${target.key}` },
       // include_usage: the provider's own token counts arrive in the last chunk (never estimated by DevSpace)
-      body: JSON.stringify({ model, messages, stream: true, ...(usage ? { stream_options: { include_usage: true } } : {}) }),
+      body: JSON.stringify({ model: target.model, messages, stream: true, ...(usage ? { stream_options: { include_usage: true } } : {}) }),
       signal: req.signal, // stop generating (and spending quota) when the user presses Stop or leaves
     });
   try {
@@ -66,7 +79,25 @@ export async function POST(req: Request) {
     }
   } catch {
     if (req.signal.aborted) return new Response(null, { status: 499 });
-    return new Response("Could not reach the model provider.", { status: 502 });
+    upstream = new Response("Could not reach the model provider.", { status: 502 });
+  }
+
+  // NVIDIA still busy or failing after its retries: the same model through OpenRouter's free list, which reaches
+  // NVIDIA through OpenRouter's own account and queue (needs a free OPENROUTER_API_KEY).
+  const orKey = process.env.OPENROUTER_API_KEY?.trim() || "";
+  if (provider === "nvidia" && !own && orKey && (upstream.status >= 500 || upstream.status === 429) && !req.signal.aborted) {
+    const twin = openRouterTwin(model, (await cloudCatalog(cloudById("openrouter")!, orKey)).map((m) => m.id));
+    if (twin) {
+      await upstream.body?.cancel().catch(() => {});
+      target = { url: "https://openrouter.ai/api/v1/chat/completions", key: orKey, model: twin };
+      via = "openrouter";
+      try {
+        upstream = await send(true);
+      } catch {
+        if (req.signal.aborted) return new Response(null, { status: 499 });
+        upstream = new Response("Could not reach the model provider.", { status: 502 });
+      }
+    }
   }
 
   // Errors keep the provider's content type so the client can show the provider's reason. With the server's own
@@ -87,6 +118,7 @@ export async function POST(req: Request) {
     headers: {
       "Content-Type": upstream.ok ? "text/event-stream" : (upstream.headers.get("Content-Type") ?? "text/plain"),
       "Cache-Control": "no-store",
+      ...(via ? { "X-DevSpace-Via": via } : {}),
       ...(upstream.headers.get("Retry-After") ? { "Retry-After": upstream.headers.get("Retry-After")! } : {}),
     },
   });
