@@ -119,12 +119,16 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .pop { animation: pop 0.55s var(--ease-spring) both; animation-delay: var(--d, 0ms); }
 .fade-in { animation: fade 0.3s var(--ease) both; }
 .popover { animation: popover 0.16s var(--ease) both; transform-origin: bottom; }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+.sheet-up { animation: sheet-up 0.22s var(--ease) both; }
 .panel-in { animation: panel 0.3s var(--ease) both; }
 /* The IDE opening over the agent view. */
 @keyframes ide-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
 .ide-in { animation: ide-in 0.3s var(--ease) both; transform-origin: 50% 0; }
 /* The composer's slide from center to bottom (the space under it closes). */
-.slide-space { transition: flex-grow 0.45s var(--ease); }
+.slide-space { --slide-grow: 1; transition: flex-grow 0.45s var(--ease); }
+/* On phones the greeting needs most of the height: the space under the composer gives way. */
+@media (max-width: 639px) { .slide-space { --slide-grow: 0.15; } }
 .breathe { animation: breathe 3.2s ease-in-out infinite; }
 .glow { animation: glow 5s ease-in-out infinite; }
 .caret { animation: caret 1s steps(1) infinite; }
@@ -150,7 +154,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
   button:not(:disabled):active { scale: none; }
-  .rise, .rise-fast, .blur-in, .pop, .fade-in, .popover, .panel-in, .ide-in, .breathe, .glow, .caret, .shimmer { animation: none; }
+  .rise, .rise-fast, .blur-in, .pop, .fade-in, .popover, .sheet-up, .panel-in, .ide-in, .breathe, .glow, .caret, .shimmer { animation: none; }
   .shimmer { color: var(--muted); background: none; }
   .reveal { opacity: 1; transform: none; }
 }
@@ -173,6 +177,11 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .md pre code { font-family: var(--font-mono); }
 .md table { display: block; overflow-x: auto; border-collapse: collapse; }
 .md th, .md td { border: 1px solid var(--line); padding: 0.4rem 0.75rem; }
+/* Phones: tables scroll sideways inside their box instead of squeezing every column into a few letters. */
+@media (max-width: 639px) {
+  .md table { font-size: 0.875rem; line-height: 1.4; -webkit-overflow-scrolling: touch; }
+  .md th, .md td { min-width: 6.5rem; padding: 0.35rem 0.5rem; }
+}
 .md hr { border-color: var(--line); }
 
 .diff-add { background: var(--diff-add-bg); color: var(--diff-add); }

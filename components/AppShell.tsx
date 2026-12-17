@@ -139,12 +139,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <div className={`relative flex shrink-0 items-center justify-center px-3 ${bare ? "h-11 border-b border-line" : "h-14"}`}>
-            <button onClick={() => setOpen(true)} aria-label="Open menu" className={`absolute left-3 grid size-9 place-items-center rounded-lg border border-line ${bare ? "md:grid md:size-8 md:border-0 md:text-muted md:hover:text-fg" : "md:hidden"}`} title="Chat history and account">
-              <Icon name="list" className="size-[18px]" />
-            </button>
+          {/* Three columns, so the mode switch stays centered and can never sit on top of the buttons beside it. */}
+          <div className={`grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-2 sm:px-3 ${bare ? "h-11 border-b border-line" : "h-14"}`}>
+            <div className="flex min-w-0 justify-start">
+              <button onClick={() => setOpen(true)} aria-label="Open menu" className={`grid size-9 shrink-0 place-items-center rounded-lg border border-line ${bare ? "md:grid md:size-8 md:border-0 md:text-muted md:hover:text-fg" : "md:hidden"}`} title="Chat history and account">
+                <Icon name="list" className="size-[18px]" />
+              </button>
+            </div>
             <ModeSwitch pathname={pathname} onNavigate={closeMenu} />
-            <div ref={setTopSlot} className="absolute right-3 flex items-center gap-1" />
+            <div ref={setTopSlot} className="flex min-w-0 items-center justify-end gap-0.5 sm:gap-1" />
           </div>
           {children}
         </main>
@@ -182,7 +185,7 @@ function ModeSwitch({ pathname, onNavigate }: { pathname: string; onNavigate: ()
             href={href}
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
-            className={`relative rounded-full px-4 py-1.5 text-[15px] font-medium transition-colors sm:px-5 ${active ? "text-fg" : "text-muted hover:text-fg"}`}
+            className={`relative rounded-full px-2.5 py-1.5 text-sm font-medium transition-colors min-[400px]:px-4 sm:px-5 sm:text-[15px] ${active ? "text-fg" : "text-muted hover:text-fg"}`}
           >
             {label}
           </Link>

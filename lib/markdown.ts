@@ -28,7 +28,11 @@ export function prepareMath(text: string): string {
 function prose(s: string): string {
   const converted = s
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, m: string) => `$$${m}$$`)
-    .replace(/\\\(([\s\S]+?)\\\)/g, (_, m: string) => `$${m.trim()}$`);
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, m: string) => `$${m.trim()}$`)
+    // A display formula that starts a line ("$$x = 1$$", or "$$x = 1" continuing to "... = 2$$" lines later) is
+    // put on lines of its own. The math plugin only reads $$ blocks whose fences stand alone: otherwise it drops
+    // the first line and runs the block to the end of the reply.
+    .replace(/(^|\n)[ \t]*\$\$(?!\s*\n)([\s\S]+?)\$\$[ \t]*(?=\n|$)/g, (_, start: string, m: string) => `${start}$$\n${m.trim()}\n$$`);
   return converted.split("\n").map(money).join("\n");
 }
 

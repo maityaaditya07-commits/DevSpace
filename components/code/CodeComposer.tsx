@@ -162,15 +162,17 @@ export default function CodeComposer({ value, onChange, onSubmit, onStop, busy, 
               </ul>
             )}
           </Popover>
-          <div className="flex-1" />
-          <ModelPicker mode="code" />
-          {busy ? (
-            <button onClick={onStop} aria-label="Stop" className="grid size-8 place-items-center rounded-lg bg-surface-2 transition-colors hover:bg-line"><span className="size-3 rounded-sm bg-fg" /></button>
-          ) : (
-            <button onClick={onSubmit} disabled={!value.trim()} aria-label="Send" className="grid size-8 place-items-center rounded-lg bg-nv text-black transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
-              <Icon name="arrowUp" className="size-[18px]" />
-            </button>
-          )}
+          {/* Model and send stay together at the right, also when the row wraps on a narrow screen. */}
+          <div className="ml-auto flex min-w-0 items-center gap-1">
+            <ModelPicker mode="code" />
+            {busy ? (
+              <button onClick={onStop} aria-label="Stop" className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-2 transition-colors hover:bg-line"><span className="size-3 rounded-sm bg-fg" /></button>
+            ) : (
+              <button onClick={onSubmit} disabled={!value.trim()} aria-label="Send" className="grid size-8 shrink-0 place-items-center rounded-lg bg-nv text-black transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
+                <Icon name="arrowUp" className="size-[18px]" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
