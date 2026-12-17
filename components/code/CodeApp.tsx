@@ -851,7 +851,7 @@ function CodeBody() {
   // Code keeps its prompt bar at the bottom from the start (Chat and Cowork start centered).
   const main = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {hasMessages ? transcript : <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4">{hero}</div>}
+      {hasMessages ? transcript : <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4"><div className="my-auto">{hero}</div></div>}
       {ide && !wide && <p role="status" className="mx-auto mb-2 w-full max-w-3xl px-4 text-center text-sm text-muted">The IDE needs a window at least 700 pixels wide. Widen the window to open it.</p>}
       <div className={`mx-auto w-full px-4 pb-4 ${width}`}>{composer}{hasMessages && footer}</div>
     </div>
@@ -883,8 +883,8 @@ function CodeBody() {
           <Icon name="eye" className="size-4" /> Preview
         </button>
       )}
-      <button onClick={openIde} aria-pressed={ide} title={ide ? "Back to the agent view" : "Switch to the full IDE"} className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-sm transition-colors ${ide ? "border-nv text-nv-text" : "border-line text-muted hover:text-fg"}`}>
-        <Icon name="ide" className="size-4" /> <span className="hidden sm:inline">{ide ? "Exit IDE" : "Switch to IDE"}</span>
+      <button onClick={openIde} aria-pressed={ide} aria-label={ide ? "Back to the agent view" : "Switch to the full IDE"} title={ide ? "Back to the agent view" : "Switch to the full IDE"} className={`flex h-9 shrink-0 items-center gap-2 rounded-lg border px-2.5 text-sm lg:px-3 transition-colors ${ide ? "border-nv text-nv-text" : "border-line text-muted hover:text-fg"}`}>
+        <Icon name="ide" className="size-4" /> <span className="hidden whitespace-nowrap lg:inline">{ide ? "Exit IDE" : "Switch to IDE"}</span>
       </button>
     </TopbarRight>
   );

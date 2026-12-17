@@ -390,8 +390,9 @@ function ChatBody({ initial }: { initial?: Chat }) {
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Empty: greeting and composer centered. The composer never remounts (or loses focus) on the first send. */}
           {empty ? (
-            <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-4">
-              <div className="mx-auto w-full max-w-3xl pb-8 pt-8">
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+              {/* mt-auto (not justify-end): with justify-end, content taller than the screen is cut off at the top. */}
+              <div className="mx-auto mt-auto w-full max-w-3xl pb-8 pt-8">
                 {incognito ? (
                   <div className="rise text-center">
                     <Icon name="ghost" className="mx-auto size-10 text-muted" />
@@ -399,8 +400,8 @@ function ChatBody({ initial }: { initial?: Chat }) {
                     <p className="mx-auto mt-2 max-w-md text-muted">This chat won&apos;t be saved to your history or use your memory.</p>
                   </div>
                 ) : (
-                  <h1 className="rise flex items-center justify-center gap-4 text-center font-serif text-4xl sm:text-5xl" style={delay(100)}>
-                    <Mark height={40} className="pop breathe" />
+                  <h1 className="rise flex flex-col items-center justify-center gap-3 text-center font-serif text-3xl sm:text-4xl lg:flex-row lg:gap-4 lg:text-5xl" style={delay(100)}>
+                    <Mark height={40} className="pop breathe shrink-0" />
                     <span className="blur-in" style={delay(250)}>{greeting(user.name)}</span>
                   </h1>
                 )}
@@ -457,7 +458,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
             <p className="mt-2 text-center text-xs text-faint">{incognito ? "Incognito chat. Not saved, no memory. " : memoryOn ? "" : "Memory is off for this chat. "}Models can make mistakes. Check important information.</p>
           </div>
           {/* Same element in both states: the space under the composer closes and it slides down, keeping focus. */}
-          <div aria-hidden className="slide-space" style={{ flexGrow: empty ? 1 : 0 }} />
+          <div aria-hidden className="slide-space" style={{ flexGrow: empty ? "var(--slide-grow)" : 0 }} />
         </div>
         {openSeg && (
           <ArtifactPanel artifact={openSeg} onClose={() => setOpenArt(null)} className="fixed inset-0 z-30 md:static md:z-auto md:w-[46%] md:border-l md:border-line" />

@@ -24,7 +24,7 @@ type Props = {
   extraLeft?: React.ReactNode;
 };
 
-const tool = "grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-fg";
+const tool = "grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-fg sm:size-9";
 
 /** The Chat/Cowork message box: attachments, web search, dictation, model + power level, send. */
 export default function Composer({ mode, webAllowed = true, value, onChange, onSend, onStop, busy, attachments, onAttachments, web, onWeb, placeholder = "How can I help you today?", focusSignal = 0, notice, extraLeft }: Props) {
@@ -131,7 +131,7 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
         </p>
       )}
 
-      <div className="flex items-center gap-1 px-2.5 pb-2.5 pt-1">
+      <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2.5 pt-1 sm:gap-1 sm:px-2.5">
         <div ref={menuRef} className="relative">
           <button onClick={() => setMenu(!menu)} disabled={attachments.length >= MAX_FILES || !!reading} aria-expanded={menu} aria-label="Add files, photos or a folder" title="Add files, photos, audio, video or a folder" className={`${tool} disabled:opacity-40`}>
             <Icon name="plus" />
@@ -195,11 +195,11 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
         )}
         <ModelPicker mode={mode} />
         {busy ? (
-          <button onClick={onStop} aria-label="Stop generating" className="grid size-9 place-items-center rounded-xl bg-surface-2 transition-colors hover:bg-line">
+          <button onClick={onStop} aria-label="Stop generating" className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-2 transition-colors hover:bg-line">
             <span className="size-3 rounded-sm bg-fg" />
           </button>
         ) : (
-          <button onClick={onSend} disabled={!canSend} aria-label="Send message" className="grid size-9 place-items-center rounded-xl bg-nv text-black transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
+          <button onClick={onSend} disabled={!canSend} aria-label="Send message" className="grid size-9 shrink-0 place-items-center rounded-xl bg-nv text-black transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
             <Icon name="arrowUp" className="size-5" />
           </button>
         )}

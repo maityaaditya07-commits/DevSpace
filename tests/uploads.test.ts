@@ -66,3 +66,17 @@ test("a folder becomes one attachment of its text files, skipping dependencies a
   assert.doesNotMatch(attachment!.text!, /node_modules/);
   assert.equal(skipped, 2);
 });
+
+test("display formulas render however a model lays out their $$ fences", () => {
+  const display = (t: string) => (render(t).match(/katex-display/g) ?? []).length;
+  const broken = (t: string) => /katex-error/.test(render(t));
+  const multiLine = "Recurrence:\n\n$$T(n) = cn + \\frac{1}{n}\\sum_{k=0}^{n-1}(T(k)+T(n-1-k))\n      = cn + \\frac{2}{n}\\sum_{k=0}^{n-1}T(k)$$\n\nwith $T(0)=T(1)=\\Theta(1)$.";
+  assert.equal(broken(multiLine), false, "a formula spanning lines from $$x to y$$");
+  assert.equal(display(multiLine), 1);
+  assert.match(render(multiLine), /with/, "the text after it is kept, not swallowed");
+  assert.equal(display("Text\n\n$$\\sum_{i=1}^n i = \\frac{n(n+1)}{2}$$\n\nafter"), 1, "$$x$$ alone on a line is a centred formula");
+  assert.equal(display("Recurrence:\n$$T(n) = 2T(n/2) + n$$\nso it is fast."), 1, "no blank lines around it");
+  assert.equal(display("Then\n\\[\na^2 + b^2 = c^2\n\\]\nholds."), 1, "\\[ \\] form");
+  assert.equal(display("Text\n\n$$\n\\sum_{i=1}^n i\n$$\n\nafter"), 1, "already fenced");
+  assert.equal(broken("So we get $$x^2 + 1$$ as the result."), false, "inside a sentence");
+});

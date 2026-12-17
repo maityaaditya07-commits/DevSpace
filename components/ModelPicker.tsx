@@ -37,10 +37,10 @@ export default function ModelPicker({ up = true, mode }: { up?: boolean; mode?: 
       align="right"
       className="w-80"
       trigger={({ toggle, open }) => (
-        <button onClick={toggle} aria-expanded={open} aria-label="Model and power level" className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg">
-          <span className={`max-w-[5.5rem] truncate sm:max-w-[9.5rem] ${!auto && current.state === "down" ? "line-through decoration-faint" : ""}`} title={!auto && current.state === "down" ? `${model.label}: ${current.reason ?? "unavailable"}` : undefined}>{auto ? "Auto" : model.label}</span>
-          <span className="hidden text-faint sm:inline">· {POWER.find((p) => p.id === power)?.label}</span>
-          <Icon name="chevronDown" className="size-4" />
+        <button onClick={toggle} aria-expanded={open} aria-label="Model and power level" className="flex h-9 min-w-0 max-w-full items-center overflow-hidden gap-1 rounded-lg px-1.5 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg sm:gap-1.5 sm:px-2.5">
+          <span className={`min-w-[3rem] max-w-[5.5rem] truncate sm:max-w-[9.5rem] ${!auto && current.state === "down" ? "line-through decoration-faint" : ""}`} title={!auto && current.state === "down" ? `${model.label}: ${current.reason ?? "unavailable"}` : undefined}>{auto ? "Auto" : model.label}</span>
+          <span className="hidden shrink-0 text-faint lg:inline">· {POWER.find((p) => p.id === power)?.label}</span>
+          <Icon name="chevronDown" className="size-4 shrink-0" />
         </button>
       )}
     >

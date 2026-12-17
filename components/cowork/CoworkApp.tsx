@@ -205,22 +205,24 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
     <button
       onClick={() => (task ? runner.configure(task.id, { subagents: !team }) : setNewTeam(!team))}
       aria-pressed={team}
+      aria-label={team ? "Specialists" : "One agent"}
       title={team ? "The planner may hand larger steps to specialists (researcher, coder, reviewer, tester, writer). Small tasks stay with one agent." : "One agent does everything (the default). Turn on to let the planner use specialists on larger tasks."}
-      className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors hover:bg-surface-2 ${team ? "text-nv-text" : "text-muted hover:text-fg"}`}
+      className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors hover:bg-surface-2 lg:px-2.5 ${team ? "text-nv-text" : "text-muted hover:text-fg"}`}
     >
       <Icon name="layers" className="size-4" />
-      {team ? "Specialists" : "One agent"}
+      <span className="hidden whitespace-nowrap lg:inline">{team ? "Specialists" : "One agent"}</span>
     </button>
   );
 
   const approvalChip = (
     <button
       onClick={() => setMode(mode === "auto" ? "ask" : "auto")}
+      aria-label={mode === "auto" ? "Autonomous" : "Ask check-ins"}
       title={mode === "auto" ? "Works through the whole task on its own. Risky actions still ask." : "Shows the plan for approval and asks before changing anything"}
-      className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+      className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-fg lg:px-2.5"
     >
       <Icon name={mode === "auto" ? "rewind" : "chat"} className="size-4" />
-      {mode === "auto" ? "Autonomous" : "Ask check-ins"}
+      <span className="hidden whitespace-nowrap lg:inline">{mode === "auto" ? "Autonomous" : "Ask check-ins"}</span>
     </button>
   );
 
@@ -229,10 +231,11 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
       <button
         onClick={() => (roots ? setRoots(null) : void client.roots().then((r) => setRoots(r.filter((x) => !x.sandboxOf)), () => setRoots([])))}
         title={folder ? `Cowork can read ${folder.name} (credential files excluded)` : "Let Cowork read files in an approved folder"}
-        className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors hover:bg-surface-2 ${folder ? "text-nv-text" : "text-muted hover:text-fg"}`}
+        aria-label={folder ? `Folder: ${folder.name}` : "Folder"}
+        className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 lg:px-2.5 text-sm transition-colors hover:bg-surface-2 ${folder ? "text-nv-text" : "text-muted hover:text-fg"}`}
       >
         <Icon name="folder" className="size-4" />
-        {folder ? folder.name : "Folder"}
+        <span className="hidden max-w-[8rem] truncate lg:inline">{folder ? folder.name : "Folder"}</span>
       </button>
       {roots && (
         <div className="absolute bottom-full left-0 z-30 mb-1 w-64 rounded-xl border border-line bg-surface p-1 shadow-lg">
@@ -348,10 +351,10 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
         {/* One column in both states, so the composer never remounts on the first send; it starts centered and slides down. */}
         <div className="flex min-w-0 flex-1 flex-col">
           {!task ? (
-            <div className="flex min-h-0 flex-1 flex-col justify-end overflow-y-auto px-4">
-              <div className="mx-auto w-full max-w-3xl pb-8 pt-8">
-                <h1 className="rise flex items-center justify-center gap-4 text-center font-serif text-4xl sm:text-5xl" style={delay(100)}>
-                  <Mark height={40} className="pop" />
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+              <div className="mx-auto mt-auto w-full max-w-3xl pb-8 pt-8">
+                <h1 className="rise flex flex-col items-center justify-center gap-3 text-center font-serif text-3xl sm:text-4xl lg:flex-row lg:gap-4 lg:text-5xl" style={delay(100)}>
+                  <Mark height={40} className="pop shrink-0" />
                   <span className="blur-in" style={delay(250)}>What should we get done?</span>
                 </h1>
                 <p className="rise mt-3 text-center text-muted" style={delay(300)}>Give a goal. Cowork plans it, works through the steps and hands back finished files.</p>
@@ -372,7 +375,7 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
           )}
           <div className={`mx-auto w-full max-w-3xl px-4 pb-4 ${task ? "" : "rise"}`} style={task ? undefined : delay(350)}>{composer}</div>
           {/* Same element in both states: the space under the composer closes and it slides down, keeping focus. */}
-          <div aria-hidden className="slide-space" style={{ flexGrow: !task ? 1 : 0 }} />
+          <div aria-hidden className="slide-space" style={{ flexGrow: !task ? "var(--slide-grow)" : 0 }} />
         </div>
 
         {task && <aside className="hidden w-80 shrink-0 overflow-y-auto border-l border-line lg:block" aria-label="Progress and deliverables">{railBody}</aside>}
