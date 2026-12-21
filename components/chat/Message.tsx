@@ -47,6 +47,33 @@ const MD_COMPONENTS = { pre: ({ children }: { children?: React.ReactNode }) => <
 
 const PLUGINS = MD_PLUGINS;
 
+/** Compact token count: 840, 13.7k, 1.2M. */
+const compact = (n: number) => (n < 1000 ? String(n) : n < 1_000_000 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k` : `${(n / 1_000_000).toFixed(1)}M`);
+
+/**
+ * One quiet line under a reply: which model answered, how long it thought, the tokens it used and what that cost.
+ * Token counts are the provider's own (never estimated); the details are in the hover text.
+ */
+function ReplyInfo({ msg }: { msg: ChatMsg }) {
+  const u = msg.usage;
+  const known = u && (u.input !== null || u.output !== null);
+  const total = known ? (u.total ?? (u.input ?? 0) + (u.output ?? 0)) : null;
+  const parts = [
+    msg.model ? `Answered by ${msg.model}` : u?.model,
+    msg.thought ? `Thought for ${msg.thought >= 60 ? `${Math.floor(msg.thought / 60)}m ${msg.thought % 60}s` : `${msg.thought}s`}` : null,
+    total !== null ? `${compact(total)} tokens` : null,
+    known && u?.free ? "Free" : null,
+  ].filter(Boolean);
+  const detail = known
+    ? `${(u!.input ?? 0).toLocaleString()} tokens read (your message and the conversation) + ${(u!.output ?? 0).toLocaleString()} written, as reported by the provider. ${u!.free ? "This model runs on a free tier (or on your own machine), so it cost you nothing." : "This model runs on your own connection: its provider's prices apply."}`
+    : "The provider did not report token counts for this reply.";
+  return (
+    <span className="ml-2 truncate text-xs text-faint" title={detail}>
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
 type ArtifactSegment = Extract<Segment, { kind: "artifact" }>;
 
 type Props = {
@@ -125,12 +152,6 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
         </figure>
       )}
       {streaming && !msg.content && !msg.media && <p role="status" className="shimmer font-serif text-lg">{msg.status ?? (msg.thinking ? `Thinking… ${msg.thinking.seconds}s` : "Thinking…")}</p>}
-      {streaming && !!msg.thinking?.text && (
-        <details className="rounded-xl border border-line bg-surface px-3 py-2 text-sm text-muted" open={!msg.content}>
-          <summary className="cursor-pointer select-none text-faint">{msg.content ? `Thought for ${msg.thinking.seconds}s` : "Show thinking"}</summary>
-          <p className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-5">{msg.thinking.text.slice(-2000)}</p>
-        </details>
-      )}
       {msg.failed ? (
         <div className="space-y-2">
           <p role="alert" className="text-red-500">{msg.content}</p>
@@ -170,12 +191,7 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
           <button onClick={() => setVote(vote === "up" ? null : "up")} aria-pressed={vote === "up"} aria-label="Good reply" className={`${action} ${vote === "up" ? "!text-nv-text" : ""}`}><Icon name="thumbUp" className="size-[17px]" /></button>
           <button onClick={() => setVote(vote === "down" ? null : "down")} aria-pressed={vote === "down"} aria-label="Bad reply" className={`${action} ${vote === "down" ? "!text-fg" : ""}`}><Icon name="thumbDown" className="size-[17px]" /></button>
           {onRetry && <button onClick={onRetry} aria-label="Retry" title="Retry" className={action}><Icon name="retry" className="size-[17px]" /></button>}
-          {(msg.usage || msg.model) && (
-            <span className="ml-2 text-xs text-faint" title="As reported by the provider">
-              {msg.model ? `Answered by ${msg.model}` : msg.usage?.model}
-              {msg.usage && (msg.usage.input !== null || msg.usage.output !== null) ? ` · ${(msg.usage.input ?? 0).toLocaleString()} in · ${(msg.usage.output ?? 0).toLocaleString()} out tokens` : ""}
-            </span>
-          )}
+          {(msg.usage || msg.model || msg.thought) && <ReplyInfo msg={msg} />}
         </div>
       )}
     </div>

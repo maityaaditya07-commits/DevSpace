@@ -2,8 +2,19 @@
 import { useEffect, useState } from "react";
 import { Icon } from "./Icons";
 import { Mark } from "./Logo";
+import { greeting } from "@/lib/ui";
 
 const REPLY = "Attention lets each word in a sequence look at every other word and decide how much each one matters for its own meaning. The model blends those weights into a summary, so context reaches the right place without reading strictly left to right.";
+
+/** "Good morning / afternoon / evening, User" by the visitor's own clock (set after load: the page is prerendered). */
+function Greeting() {
+  const [text, setText] = useState("Hello, User");
+  useEffect(() => {
+    const t = setTimeout(() => setText(greeting("User")), 0);
+    return () => clearTimeout(t);
+  }, []);
+  return <>{text}</>;
+}
 
 function Typed() {
   const [n, setN] = useState(0);
@@ -62,7 +73,7 @@ export default function HeroPreview() {
       <div className="min-h-[21rem] p-5" aria-hidden>
         {tab === "Chat" ? (
           <div key="chat" className="fade-in space-y-5">
-            <p className="flex items-center gap-3 font-serif text-2xl"><Mark height={24} className="breathe" /> Good evening, Aditya</p>
+            <p className="flex items-center gap-3 font-serif text-2xl"><Mark height={24} className="breathe" /> <Greeting /></p>
             <div className="ml-auto w-fit max-w-[85%] rounded-2xl bg-surface px-4 py-2.5 text-[15px]">Explain attention in a transformer in two sentences.</div>
             <Typed />
             <div className="flex items-center justify-between rounded-2xl border border-line bg-surface px-4 py-3 text-faint">

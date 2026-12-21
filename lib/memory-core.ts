@@ -145,7 +145,7 @@ function stem(word: string): string {
 
 /** Content words, lowercased and roughly stemmed. */
 export function tokens(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9][a-z0-9+#.'-]*/g) ?? [])
+  return (text.toLowerCase().replace(/(\d)([a-z])/g, "$1 $2").match(/[a-z0-9][a-z0-9+#.'-]*/g) ?? [])
     .map((w) => w.replace(/[.'-]+$/, ""))
     .filter((w) => w.length > 1 && !STOP.has(w) && !NEGATION.test(w))
     .map(stem);
@@ -153,7 +153,7 @@ export function tokens(text: string): string[] {
 
 const normalize = (text: string) => tokens(text).join(" ");
 
-function jaccard(a: string[], b: string[]): number {
+export function jaccard(a: string[], b: string[]): number {
   const A = new Set(a);
   const B = new Set(b);
   if (!A.size || !B.size) return 0;
@@ -226,6 +226,8 @@ export type Proposal = {
   kind: MemoryKind;
   text: string;
   status: ProposalStatus;
+  memoryId?: string; // saved automatically: the memory it became (for Undo)
+  previous?: string; // it replaced a similar memory: that memory's earlier text (for Undo)
   from: "assistant" | "detected"; // the model suggested it, or it was detected in the user's message
   privacy: Privacy["level"];
   reasons?: string[];
@@ -349,10 +351,18 @@ export function selectMemories(
 const KIND_LABEL: Record<MemoryKind, string> = { global: "about the user", preference: "preference", technical: "technical", project: "ongoing project", temporary: "current context" };
 export const memoryLine = (m: Memory) => `- (${KIND_LABEL[m.kind]}) ${m.text}`;
 
-export const MEMORY_PROTOCOL = `If the user shares a durable fact, preference, technical detail or ongoing project that would help in future conversations, you may suggest saving it by adding at the very end of your reply, at most twice:
-<memory_proposal kind="preference">Prefers concise answers with code first</memory_proposal>
-Kinds: global, preference, technical, project, temporary. Write it as a short third-person note. The user decides whether to save it.
-Never propose passwords, keys, ID or account numbers, health, religion, sexuality, politics, finances, or other sensitive personal details. Do not propose things already listed in what you know about the user.`;
+export const MEMORY_PROTOCOL = memoryProtocol("The user");
+
+/**
+ * Memory instructions for the system prompt. The model saves what is worth keeping (DevSpace stores it at once and
+ * the user can undo it), so memory fills up from normal conversation, not only when someone clicks "save".
+ */
+export function memoryProtocol(name: string): string {
+  return `You keep a short memory about ${name} across conversations. When ${name} asks you to remember something, or shares something worth knowing next time (a lasting fact about them, a preference, their tools or tech stack, an ongoing project or goal, or progress on it), save it by adding at the very end of your reply, at most three times:
+<memory_proposal kind="preference">${name} mentioned that they prefer concise answers with code first.</memory_proposal>
+Kinds: global, preference, technical, project, temporary. Write one short sentence starting "${name} mentioned that …". If it updates something already in memory, write the new full version (it replaces the old one). Skip small talk and things already remembered unchanged.
+Never save passwords, keys, ID or account numbers, health, religion, sexuality, politics, finances or other sensitive personal details.`;
+}
 
 /** The memory part of the system prompt. */
 export function memoryContext(memories: Memory[]): string {

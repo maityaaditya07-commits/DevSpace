@@ -1,6 +1,6 @@
 import { ARTIFACT_PROMPT } from "./artifacts";
 import { APP_NAME } from "./config";
-import { MEMORY_PROTOCOL, memoryContext, type Memory } from "./memory-core";
+import { memoryContext, memoryProtocol, type Memory } from "./memory-core";
 import { POWER_PROMPT, type Power } from "./models";
 import type { Project } from "./projects";
 
@@ -9,10 +9,10 @@ export const STYLE_PROMPT =
   "Write clear, well-organized answers. For simple questions, answer directly. For math, logic, analysis or coding problems, work through the reasoning step by step before you commit to an answer, check the result (substitute it back, test edge cases, or verify with a second method), then state the final answer clearly at the end. Use short paragraphs, headings only when the answer has several parts, and bullet or numbered lists for steps and options; use a table for comparisons. Bold only a few key terms. Write math in LaTeX: $...$ inline and $$...$$ on its own line for display equations (never put a formula in a code block or leave it as plain text). Keep code in fenced blocks with a language. Do not repeat the question or pad with filler.";
 
 /** `memories` are the ones already selected for this conversation (see selectMemories); `useMemory` is false when off or incognito. */
-type Options = { memories: Memory[]; useMemory: boolean; project?: Project; web: string; power: Power; incognito: boolean };
+type Options = { memories: Memory[]; useMemory: boolean; project?: Project; web: string; power: Power; incognito: boolean; name?: string };
 
 /** The system prompt for Chat mode: identity, memory, project knowledge, web results and artifact rules. */
-export function chatSystem({ memories, useMemory, project, web, power, incognito }: Options): string {
+export function chatSystem({ memories, useMemory, project, web, power, incognito, name }: Options): string {
   const parts = [
     `You are ${APP_NAME}'s assistant. Be helpful, honest and clear. Use markdown for structure and fenced code blocks for code.`,
     STYLE_PROMPT,
@@ -20,7 +20,7 @@ export function chatSystem({ memories, useMemory, project, web, power, incognito
     ARTIFACT_PROMPT,
   ];
   if (useMemory && !incognito) {
-    parts.push(memoryContext(memories), MEMORY_PROTOCOL);
+    parts.push(memoryContext(memories), memoryProtocol(name?.trim().split(/\s+/)[0] || "The user"));
   }
   if (project) {
     let budget = 30_000;

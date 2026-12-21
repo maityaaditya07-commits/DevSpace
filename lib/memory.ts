@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import {
-  checkPrivacy, DEFAULT_BUDGET, findDuplicate, isExpired, MAX_TEXT, migrateMemories, TEMPORARY_MS, toFile,
+  checkPrivacy, DEFAULT_BUDGET, findDuplicate, isExpired, jaccard, MAX_TEXT, migrateMemories, TEMPORARY_MS, toFile, tokens,
   type Memory, type MemoryFile, type MemoryKind, type Proposal,
 } from "./memory-core";
 import { readUser, setUserString, useUserJson, useUserString, userKey, writeUser } from "./store";
@@ -106,6 +106,33 @@ export function updateMemory(id: string, patch: Patch, now = Date.now()): Memory
 
 export function removeMemory(id: string) {
   save(readAll().filter((m) => m.id !== id));
+}
+
+/**
+ * Saves a suggestion right away (the reply shows it with Undo). A memory that says much the same thing (or the
+ * same thing with a new value: "lost 10 kg" -> "lost 20 lbs") is updated instead, so near-copies never pile up.
+ * Only plain, non-sensitive notes: personal ones still wait for the user, secrets are never saved.
+ */
+export function autoSaveProposal(p: Proposal, { projectId }: { projectId?: string }): { memoryId: string; previous?: string } | null {
+  if (p.status !== "pending" || p.privacy !== "ok") return null;
+  const scope = { projectId: projectId || undefined };
+  const list = readMemories();
+  const t = tokens(p.text);
+  const similar =
+    (p.conflictWith && list.find((m) => m.id === p.conflictWith!.id)) ??
+    list.filter((m) => (m.projectId ?? "") === (scope.projectId ?? "")).map((m) => ({ m, score: jaccard(tokens(m.text), t) })).filter((x) => x.score >= 0.5).sort((a, b) => b.score - a.score)[0]?.m;
+  if (similar) {
+    const r = updateMemory(similar.id, { text: p.text });
+    return r.ok ? { memoryId: similar.id, previous: similar.text } : null;
+  }
+  const r = addMemory(p.kind, p.text, { projectId: scope.projectId, source: "assistant" });
+  return r.ok ? { memoryId: r.memory.id } : null;
+}
+
+/** Undoes an automatic save: the earlier text comes back, or the new memory goes. */
+export function undoAutoSave({ memoryId, previous }: { memoryId: string; previous?: string }) {
+  if (previous !== undefined) updateMemory(memoryId, { text: previous });
+  else removeMemory(memoryId);
 }
 
 /** Saves an approved proposal. Blocked (secret) proposals can never be saved. */

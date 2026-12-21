@@ -14,7 +14,8 @@ export type ChatMsg = {
   sources?: Source[];
   failed?: boolean;
   memory?: Proposal[]; // memories suggested in this reply, each waiting for the user's decision
-  usage?: Usage & { model: string }; // as the provider reported it (absent when it didn't)
+  usage?: Usage & { model: string; free?: boolean }; // as the provider reported it (absent when it didn't); free: a free tier or your own machine
+  thought?: number; // seconds the model spent before its first words (shown as "Thought for …")
   model?: string; // which model answered, when it wasn't the one picked (fallback)
   redacted?: number; // secrets removed from this message before it was sent or saved
   media?: { kind: "image" | "speech" | "video"; dataUrl: string; prompt: string; by: string; from?: "image" }; // something DevSpace created

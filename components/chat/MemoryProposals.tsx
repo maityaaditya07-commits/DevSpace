@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Icon } from "@/components/Icons";
 import { checkPrivacy, MEMORY_KINDS, type Proposal } from "@/lib/memory-core";
 
-export type ProposalAction = { id: string; action: "save" | "replace" | "dismiss"; text: string; projectOnly: boolean };
+export type ProposalAction = { id: string; action: "save" | "replace" | "dismiss" | "undo"; text: string; projectOnly: boolean };
 type Props = { proposals: Proposal[]; projectName?: string; onDecide: (a: ProposalAction) => string | null };
 
 const kindLabel = (k: Proposal["kind"]) => MEMORY_KINDS.find((x) => x.id === k)?.label ?? k;
@@ -27,9 +27,13 @@ function Card({ p, projectName, onDecide }: { p: Proposal; projectName?: string;
 
   if (p.status === "saved" || p.status === "dismissed") {
     return (
-      <p className="flex items-center gap-2 text-sm text-faint">
-        <Icon name={p.status === "saved" ? "check" : "x"} className="size-4" />
-        {p.status === "saved" ? "Saved to memory" : "Not saved"}: <span className="truncate">{p.text}</span>
+      <p className="flex min-w-0 items-center gap-2 text-sm text-faint" title={p.text}>
+        <Icon name={p.status === "saved" ? "brain" : "x"} className="size-4 shrink-0" />
+        <span className="shrink-0">{p.status === "saved" ? (p.previous ? "Memory updated" : "Memory saved") : "Not saved"}</span>
+        <span className="min-w-0 truncate">· {p.text}</span>
+        {p.status === "saved" && p.memoryId && (
+          <button onClick={() => onDecide({ id: p.id, action: "undo", text: p.text, projectOnly: false })} className="shrink-0 underline-offset-2 hover:text-fg hover:underline">Undo</button>
+        )}
       </p>
     );
   }

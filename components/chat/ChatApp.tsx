@@ -9,7 +9,7 @@ import { useUser } from "@/lib/auth";
 import { saveArtifact, parseArtifacts, type Segment } from "@/lib/artifacts";
 import { getChat, saveChat, titleFrom, useChatOpen, useChats, useChatsReady, useChatsSaveError, type Chat } from "@/lib/chats";
 import { chatSystem } from "@/lib/context";
-import { approveProposal, readMemories, readMemoryBudget } from "@/lib/memory";
+import { approveProposal, autoSaveProposal, readMemories, readMemoryBudget, undoAutoSave } from "@/lib/memory";
 import { buildProposals, detectCandidates, parseProposals, selectMemories, stripProposals, type Proposal } from "@/lib/memory-core";
 import { useProjects } from "@/lib/projects";
 import { searchContext, type SearchResult } from "@/lib/search";
@@ -26,7 +26,7 @@ import { delay, greeting, uid } from "@/lib/ui";
 import ArtifactPanel from "./ArtifactPanel";
 import MemoryProposals, { type ProposalAction } from "./MemoryProposals";
 import Message from "./Message";
-import { joinChunk } from "@/lib/restart";
+import { joinChunk, RESTART } from "@/lib/restart";
 
 const STARTERS = [
   { label: "Code", prompt: "Help me write code that " },
@@ -53,10 +53,11 @@ function ChatBody({ initial }: { initial?: Chat }) {
   const [conn] = useConnections();
   const { model: picked, power } = useModelChoice("chat");
   // Which model answered (fallback) and the provider's token counts, for the reply being written.
-  const answered = useRef<{ model?: string; usage?: Usage & { model: string }; trimmed?: string }>({});
+  const answered = useRef<{ model?: string; usage?: Usage & { model: string; free?: boolean }; trimmed?: string }>({});
   const events = useMemo(() => ({
     onAnswered: (m: Model) => { answered.current.model = m.label; },
-    onUsage: (m: Model, u: Usage) => { answered.current.usage = { ...u, model: m.label }; },
+    // DevSpace's own providers are free tiers and Ollama runs on your machine; your own endpoints may charge.
+    onUsage: (m: Model, u: Usage) => { answered.current.usage = { ...u, model: m.label, free: m.provider !== "custom" }; },
     onTrimmed: (m: Model, t: { omitted: number; shortened: boolean }) => {
       answered.current.trimmed = `To fit ${m.label}, ${[t.shortened ? "the middle of a long message or attachment" : "", t.omitted ? `${t.omitted} earlier message${t.omitted === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} ${t.shortened && !t.omitted ? "was" : "were"} left out. For long documents, pick a model with a larger context (shown in the model list) or split the document.`;
     },
@@ -114,7 +115,8 @@ function ChatBody({ initial }: { initial?: Chat }) {
     let error: string | null = null;
     let proposals: Proposal[] | undefined;
     let frame = 0;
-    let thinking = ""; // reasoning streamed by models that think first (shown live, never saved)
+    let thinking = ""; // reasoning streamed by models that think first (counted, never shown or saved)
+    let firstWords = 0; // when the first words of the answer arrived
     let tick: ReturnType<typeof setInterval> | undefined;
     const started = Date.now();
     const answer = (): ChatMsg => ({
@@ -125,6 +127,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
       usage: answered.current.usage,
       model: answered.current.model && answered.current.model !== model.label ? answered.current.model : undefined,
       trimmed: answered.current.trimmed,
+      thought: firstWords && firstWords - started > 3000 ? Math.round((firstWords - started) / 1000) : undefined,
     });
     const render = () => {
       frame = 0;
@@ -150,7 +153,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
       // Incognito or memory off: persistent memory is neither read nor written.
       const recent = history.slice(-3).map((m) => m.content).join("\n");
       const memories = useMemory ? selectMemories(readMemories(), { query: recent, projectId, budget: readMemoryBudget() }).memories : [];
-      const system = chatSystem({ memories, useMemory, project, web, power, incognito });
+      const system = chatSystem({ memories, useMemory, project, web, power, incognito, name: user?.name });
       const messages = [{ role: "system" as const, content: system }, ...toApi(history, model)];
       const port = router.port("answer");
       if (!port) throw new Error("No connected model. Check Settings.");
@@ -160,6 +163,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
       };
       tick = setInterval(() => { if (!reply) render(); }, 1000); // the waiting time keeps counting before the first words
       for await (const chunk of port.stream(messages, ctrl.signal, { onThinking })) {
+        if (!firstWords && chunk.trim() && chunk !== RESTART) firstWords = Date.now();
         reply = joinChunk(reply, chunk);
         if (!frame) frame = requestAnimationFrame(render);
       }
@@ -173,7 +177,11 @@ function ChatBody({ initial }: { initial?: Chat }) {
           ...parseProposals(reply).map((c) => ({ ...c, from: "assistant" as const })),
           ...detectCandidates(text).map((c) => ({ ...c, from: "detected" as const })),
         ];
-        const found = buildProposals(candidates, readMemories(), { projectId }, uid);
+        // Worth remembering: saved now (shown under the reply with Undo); personal notes still ask first.
+        const found = buildProposals(candidates, readMemories(), { projectId }, uid).map((p) => {
+          const done = autoSaveProposal(p, { projectId: p.kind === "project" ? projectId : undefined });
+          return done ? { ...p, status: "saved" as const, ...done } : p;
+        });
         proposals = found.length ? found : undefined;
       }
       render();
@@ -302,7 +310,9 @@ function ChatBody({ initial }: { initial?: Chat }) {
     const p = msgs[mi]?.memory?.find((x) => x.id === id);
     if (!p || !useMemory) return null;
     let status: Proposal["status"] = "dismissed";
-    if (action !== "dismiss") {
+    if (action === "undo") {
+      if (p.memoryId) undoAutoSave({ memoryId: p.memoryId, previous: p.previous });
+    } else if (action !== "dismiss") {
       const result = approveProposal({ ...p, text }, { projectId: projectOnly ? projectId : undefined, replace: action === "replace" });
       if (!result.ok) return result.reason;
       status = "saved";

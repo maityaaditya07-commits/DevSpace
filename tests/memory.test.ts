@@ -265,3 +265,43 @@ describe("proposals", () => {
     assert.equal(out[0].status, "pending");
   });
 });
+
+import { autoSaveProposal, undoAutoSave } from "../lib/memory";
+import { memoryProtocol } from "../lib/memory-core";
+
+describe("memory saves itself, without near-copies", () => {
+  const propose = (text: string) => buildProposals([{ kind: "global", text, from: "assistant" }], readMemories(), {}, () => Math.random().toString(36).slice(2))[0];
+
+  test("a worthwhile note is saved at once, and Undo removes it", () => {
+    const p = propose("Aditya mentioned that he is training for a half marathon.");
+    const done = autoSaveProposal(p, {});
+    assert.ok(done);
+    assert.equal(readMemories().length, 1);
+    undoAutoSave(done!);
+    assert.equal(readMemories().length, 0);
+  });
+
+  test("an update of the same fact replaces it (10kg, 10 kg, 20 lbs stay one note), and Undo brings the old text back", () => {
+    autoSaveProposal(propose("Aditya mentioned that he has been going to the gym for three months and lost 10kg so far."), {});
+    assert.equal(propose("Aditya mentioned that he has been going to the gym for three months and lost 10 kg so far."), undefined, "the same fact again is not even proposed");
+    const update = propose("Aditya mentioned that he has been going to the gym for three months and lost 20 lbs so far.");
+    const done = autoSaveProposal(update, {});
+    assert.equal(readMemories().length, 1);
+    assert.match(readMemories()[0].text, /20 lbs/);
+    undoAutoSave(done!);
+    assert.match(readMemories()[0].text, /10kg/);
+  });
+
+  test("personal notes still wait for the user; secrets are never saved", () => {
+    const personal = propose("Aditya mentioned that his phone number is +91 98765 43210.");
+    assert.ok(!personal || autoSaveProposal(personal, {}) === null);
+    assert.equal(readMemories().length, 0);
+  });
+
+  test("the model is told to save worthwhile things, in short notes starting with the user's name", () => {
+    const p = memoryProtocol("Aditya");
+    assert.match(p, /Aditya mentioned that/);
+    assert.match(p, /save it/);
+    assert.match(chatSystem({ memories: [], useMemory: true, web: "", power: "medium", incognito: false, name: "Aditya Maity" }), /Aditya mentioned that/);
+  });
+});

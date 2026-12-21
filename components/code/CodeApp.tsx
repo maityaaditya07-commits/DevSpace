@@ -785,12 +785,6 @@ function CodeBody() {
               {progress.phase === "thinking" && thinking && clock > thinking.since && ` · ${Math.round((clock - thinking.since) / 1000)}s`}
             </p>
           )}
-          {busy && progress?.phase === "thinking" && !!thinking?.text && !live?.trim() && (
-            <details open className="rounded-xl border border-line bg-surface px-3 py-2 text-sm text-muted">
-              <summary className="cursor-pointer select-none text-faint">Thinking</summary>
-              <p className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-5">{thinking.text.slice(-2000)}</p>
-            </details>
-          )}
           {!busy && ws?.journal?.at(-1)?.kind === "interrupted" && (
             <p role="status" className="rounded-lg bg-surface px-3 py-2 text-sm text-muted">The last run in this session stopped unexpectedly (the page was closed or reloaded). What it did so far is kept above. Press Continue to pick up where it stopped, or Rewind to undo it.</p>
           )}
