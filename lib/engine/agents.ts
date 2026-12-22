@@ -3,6 +3,7 @@
 // - limited context: the goal, its step and the results of the steps it depends on (not the whole conversation);
 // - explicit tools: its role's list, intersected with what the task may use;
 // - a clear owner: the step records which specialist did it; the reviewer's verdict is checked, not trusted blindly.
+import { todayLine } from "../today";
 import { POWER_PROMPT, type Power } from "../models";
 import type { ApiMsg } from "../stream";
 import { latestContent } from "./deliverables";
@@ -55,6 +56,7 @@ export function specialistMessages(task: Task, step: Step, tools: Tool[], power:
   const fileText = files.map((d) => `<file name="${d.name}" type="${d.type}">\n${latestContent(d).slice(0, 12_000)}\n</file>`).join("\n");
   const system = [
     `${role.brief} You are one specialist working ONE step of a plan run by DevSpace Cowork; the main agent owns the task.`,
+    todayLine(),
     tools.length ? `Tools you may call:\n${describeTools(tools)}\nCall a tool with a JSON object of arguments (at most ${MAX_CALLS_PER_REPLY} calls per reply), then stop and wait for the results:\n<tool_call name="${tools[0].name}">{"${Object.keys(tools[0].params)[0] ?? "arg"}": "..."}</tool_call>` : "You have no tools for this step: work from what you are given.",
     step.agent === "reviewer"
       ? `When done, reply with your verdict and the reasons, then the result:\n<review verdict="pass">why it is good enough</review> or <review verdict="fail">what exactly must be fixed</review>\n<step_result>One paragraph summary of the review.</step_result>`

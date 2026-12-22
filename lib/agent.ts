@@ -1,5 +1,6 @@
 import { cleanPath, type Files } from "./files";
 import { POWER_PROMPT, type Power } from "./models";
+import { todayLine } from "./today";
 
 // content === null means delete. before: the file as the agent saw it (null: did not exist), used for review and safe apply.
 export type Change = { path: string; content: string | null; done: boolean; before?: string | null };
@@ -89,7 +90,7 @@ type Options = { mode: PermissionMode; power: Power; instructions?: string; inst
 const LOCAL = (name: string) => `This session is the real folder "${name}" on the user's computer. Your changes are written to disk (in ask mode, after the user accepts them). Commands run in a real terminal in this folder: non-interactive (no input), with a time limit, so never start servers or watchers. Some commands wait for the user's approval (installs, deletes, network, publishing) and some are refused (administrator rights, printing secrets); read each result's status. Credential files (.env, keys) are refused to you.`;
 
 export function codeSystem({ mode, power, instructions, instructionFile: from, files, focus, project, folder, brief, inspected, exclude }: Options): string {
-  const parts = [BASE, mode === "plan" ? PLAN : "", POWER_PROMPT[power], folder ? LOCAL(folder) : ""];
+  const parts = [BASE, todayLine(), mode === "plan" ? PLAN : "", POWER_PROMPT[power], folder ? LOCAL(folder) : ""];
   if (instructions) parts.push(`Project instructions (from ${from ?? "the project's instruction file"}):\n${instructions}`);
   if (brief) parts.push(brief);
   if (focus) parts.push(`The user is focused on ${focus}.`);

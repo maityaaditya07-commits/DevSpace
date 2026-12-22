@@ -3,6 +3,7 @@ import { APP_NAME } from "./config";
 import { memoryContext, memoryProtocol, type Memory } from "./memory-core";
 import { POWER_PROMPT, type Power } from "./models";
 import type { Project } from "./projects";
+import { todayLine } from "./today";
 
 /** How replies should read: shown as rendered Markdown with KaTeX math. */
 export const STYLE_PROMPT =
@@ -15,6 +16,7 @@ type Options = { memories: Memory[]; useMemory: boolean; project?: Project; web:
 export function chatSystem({ memories, useMemory, project, web, power, incognito, name }: Options): string {
   const parts = [
     `You are ${APP_NAME}'s assistant. Be helpful, honest and clear. Use markdown for structure and fenced code blocks for code.`,
+    todayLine(),
     STYLE_PROMPT,
     POWER_PROMPT[power],
     ARTIFACT_PROMPT,

@@ -35,7 +35,7 @@ export type Step = {
 export type ErrorInfo = { code: string; message: string; recoverable: boolean };
 
 /** What a tool hands back to the agent: always structured, never free-form success claims. */
-export type ToolResult = { ok: boolean; text: string; data?: unknown; sources?: Source[]; error?: ErrorInfo };
+export type ToolResult = { ok: boolean; text: string; data?: unknown; sources?: Source[]; error?: ErrorInfo; note?: string }; // note: a limit worth telling the reader about
 
 export type CallStatus = "running" | "ok" | "error" | "denied" | "unknown"; // unknown: interrupted mid-call
 export type ToolCallRecord = {

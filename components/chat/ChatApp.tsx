@@ -12,10 +12,11 @@ import { chatSystem } from "@/lib/context";
 import { approveProposal, autoSaveProposal, readMemories, readMemoryBudget, undoAutoSave } from "@/lib/memory";
 import { buildProposals, detectCandidates, parseProposals, selectMemories, stripProposals, type Proposal } from "@/lib/memory-core";
 import { useProjects } from "@/lib/projects";
-import { searchContext, type SearchResult } from "@/lib/search";
+import { linksIn, research, researchContext, researchLevel, sourcesOf, type Research } from "@/lib/research";
+import { todayLine } from "@/lib/today";
 import { grantsFor } from "@/lib/tools/catalog";
 import { chatToolBox } from "@/lib/tools/chat";
-import { useToolGrants } from "@/lib/tools/log";
+import { readToolGrants, useToolGrants } from "@/lib/tools/log";
 import { missingConnection, useConnections, useModelChoice } from "@/lib/settings";
 import { setUserString, userKey } from "@/lib/store";
 import type { Model } from "@/lib/models";
@@ -84,6 +85,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
   const [openArt, setOpenArt] = useState<{ mi: number; key: string } | null>(null);
   const [projectId] = useState(() => initial?.projectId || localStorage.getItem(userKey("chat:project")) || undefined);
   const abort = useRef<AbortController | null>(null);
+  const lastResearch = useRef<Research | null>(null); // what this chat last read on the web, for follow-up questions
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -112,6 +114,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
     const ctrl = (abort.current = new AbortController());
     let reply = "";
     let sources: Source[] | undefined;
+    let status: string | undefined; // what the research is doing, until the answer starts
     let error: string | null = null;
     let proposals: Proposal[] | undefined;
     let frame = 0;
@@ -132,7 +135,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
     const render = () => {
       frame = 0;
       // A reply that stopped partway keeps its text, with the reason; only one with no text at all is a failure.
-      setMsgs([...history, error && !reply ? { role: "assistant", content: error, failed: true } : { ...answer(), stopped: error ?? undefined, thinking: thinking || Date.now() - started > 3000 ? { text: thinking.slice(-6000), seconds: Math.round((Date.now() - started) / 1000) } : undefined }]);
+      setMsgs([...history, error && !reply ? { role: "assistant", content: error, failed: true } : { ...answer(), status, stopped: error ?? undefined, thinking: thinking || Date.now() - started > 3000 ? { text: thinking.slice(-6000), seconds: Math.round((Date.now() - started) / 1000) } : undefined }]);
     };
 
     stick.current = true;
@@ -141,27 +144,48 @@ function ChatBody({ initial }: { initial?: Chat }) {
     setBusy(true);
     render();
     try {
+      const port = router.port("answer");
+      if (!port) throw new Error("No connected model. Check Settings.");
+      tick = setInterval(() => { if (!reply) render(); }, 1000); // the waiting time keeps counting before the first words
+      // Links in the message are opened, and questions about current things are looked up, also without the web
+      // switch. Everything goes through the shared tool registry: granted, validated, time-limited and logged.
+      const granted = grantsFor("chat", readToolGrants().chat ?? null);
+      const links = granted.includes("web_read") ? linksIn(text) : [];
+      let level = granted.includes("web_search") ? researchLevel(text, useWeb) : "none";
+      if (level === "quick" && !useWeb && (files.length || links.length)) level = "none"; // about the file or the link
       let web = "";
-      if (useWeb) {
-        // Through the shared tool registry: granted, validated, time-limited and logged.
-        const r = await chatToolBox().execute("web_search", { query: text.slice(0, 300) }, { signal: ctrl.signal, taskId: id });
-        const results = r.ok && Array.isArray(r.data) ? (r.data as SearchResult[]) : [];
-        sources = results.map(({ title, url }) => ({ title, url }));
-        web = !r.ok ? `Web search failed (${r.error?.message ?? r.text}); answer from your own knowledge and say that you could not search.` : results.length ? searchContext(results) : "Web search returned no results; answer from your own knowledge and say so.";
+      if (links.length || level !== "none") {
+        const box = chatToolBox();
+        const found = await research({
+          question: text,
+          conversation: base.slice(-4).map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 800)}`).join("\n"),
+          level,
+          links,
+          port,
+          signal: ctrl.signal,
+          today: todayLine(),
+          execute: (name, input, signal) => box.execute(name, input, { signal, taskId: id }),
+          onStatus: (s) => { status = s; render(); },
+        });
+        answered.current = {}; // the planning calls are not the answer
+        lastResearch.current = found.findings.length ? found : lastResearch.current;
+        sources = found.findings.length ? sourcesOf(found) : undefined;
+        web = researchContext(found);
+        status = found.findings.length ? `Writing the answer from ${found.findings.length} source${found.findings.length === 1 ? "" : "s"}…` : undefined;
         render();
+      } else if (lastResearch.current && base.length) {
+        // A follow-up: the pages read earlier in this chat are still at hand, under the same numbers.
+        web = researchContext(lastResearch.current, true);
       }
       // Incognito or memory off: persistent memory is neither read nor written.
       const recent = history.slice(-3).map((m) => m.content).join("\n");
       const memories = useMemory ? selectMemories(readMemories(), { query: recent, projectId, budget: readMemoryBudget() }).memories : [];
       const system = chatSystem({ memories, useMemory, project, web, power, incognito, name: user?.name });
       const messages = [{ role: "system" as const, content: system }, ...toApi(history, model)];
-      const port = router.port("answer");
-      if (!port) throw new Error("No connected model. Check Settings.");
       const onThinking = (t: string) => {
         thinking += t;
         if (!frame) frame = requestAnimationFrame(render);
       };
-      tick = setInterval(() => { if (!reply) render(); }, 1000); // the waiting time keeps counting before the first words
       for await (const chunk of port.stream(messages, ctrl.signal, { onThinking })) {
         if (!firstWords && chunk.trim() && chunk !== RESTART) firstWords = Date.now();
         reply = joinChunk(reply, chunk);
@@ -172,6 +196,7 @@ function ChatBody({ initial }: { initial?: Chat }) {
     } finally {
       clearInterval(tick);
       cancelAnimationFrame(frame);
+      if (!sources && lastResearch.current && /\[\d{1,2}\]/.test(reply)) sources = sourcesOf(lastResearch.current); // a follow-up citing them
       if (useMemory && !error && reply) {
         const candidates = [
           ...parseProposals(reply).map((c) => ({ ...c, from: "assistant" as const })),

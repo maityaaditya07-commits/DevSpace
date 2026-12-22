@@ -31,7 +31,7 @@ describe("schemas", () => {
 
 describe("mode policy: no agent gets every tool", () => {
   test("each mode's tools", () => {
-    assert.deepEqual(MODE_TOOLS.chat.allowed, ["web_search"]);
+    assert.deepEqual(MODE_TOOLS.chat.allowed, ["web_search", "web_read"], "Chat only researches");
     for (const t of ["write_file", "run", "delete_file"]) assert.equal(MODE_TOOLS.cowork.allowed.includes(t), false, `cowork has no ${t}`);
     assert.equal(MODE_TOOLS.code.allowed.includes("web_search"), false);
     assert.equal(MODE_TOOLS.code.allowed.some((t) => t.startsWith("desktop_")), false, "Code never controls desktop apps");

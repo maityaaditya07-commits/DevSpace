@@ -2,6 +2,7 @@ import { conversation } from "./planner";
 // Step executor protocol: what the model sees for one step, and how tool results are reported back to it.
 import { POWER_PROMPT, type Power } from "../models";
 import type { ApiMsg } from "../stream";
+import { todayLine } from "../today";
 import { describeTools, type ParsedCall, type Tool } from "./tools";
 import type { Step, Task, ToolResult } from "./types";
 
@@ -17,6 +18,7 @@ export function stepMessages(task: Task, step: Step, tools: Tool[], power: Power
   const files = task.deliverables.map((d) => `${d.name} (${d.type}, v${d.versions.length}${d.problems.length ? `, problems: ${d.problems.join(" ")}` : ""})`).join(", ");
   const system = [
     `You are DevSpace Cowork, executing ONE step of a plan. Work only on this step.`,
+    todayLine(),
     `Tools you may call:\n${describeTools(tools)}`,
     tools.length
       ? `Call a tool with a JSON object of arguments (at most ${MAX_CALLS_PER_REPLY} calls per reply), then stop and wait; the results come in the next message:

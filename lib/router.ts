@@ -133,7 +133,7 @@ export function useRouter(mode: ModeName, power: Power, events: PortEvents = {})
       const main = makePort(routeFor(task), conn, capsOf, { onFallback, onAnswered, onUsage }, power);
       if (!main) return null;
       const plan = task === "plan" ? null : makePort(routeFor("plan"), conn, capsOf, { onFallback, onAnswered, onUsage }, power);
-      const light = makePort(routeFor("light"), conn, capsOf, { onFallback, onAnswered, onUsage }); // quick jobs (titles, summaries) ignore the power level
+      const light = makePort(routeFor("light"), conn, capsOf, { onFallback, onAnswered, onUsage }, "low"); // quick jobs (summaries, search queries) never wait for a long think
       return { ...main, plan: plan ?? undefined, light: light ?? undefined };
     };
     return { route: routeFor, port, capsOf };

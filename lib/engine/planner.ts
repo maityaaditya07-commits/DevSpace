@@ -1,6 +1,7 @@
 // Task planner: turns a goal into a structured, validated plan (and re-plans after failures or new instructions).
 import { POWER_PROMPT, type Power } from "../models";
 import type { ApiMsg } from "../stream";
+import { todayLine } from "../today";
 import { describeTools, type Tool } from "./tools";
 import type { Mode, Step, Task } from "./types";
 import { isRole, MIN_TEAM_STEPS, ROLES, teamPrompt } from "./agents";
@@ -13,6 +14,7 @@ export function planPrompt(task: Task, tools: Tool[], power: Power, reason?: str
   const done = task.plan.filter((s) => s.status === "done");
   const system = [
     `You are the planner of DevSpace Cowork, an agent that completes a user's goal by executing steps with tools, observing real results, and delivering files.`,
+    todayLine(),
     `Available tools:\n${describeTools(tools)}`,
     `Answer with a plan in exactly this format:
 <plan>

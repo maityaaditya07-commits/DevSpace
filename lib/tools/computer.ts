@@ -27,7 +27,7 @@ export function describeWindow(w: AppWindow): string {
 const ok = (text: string, data?: unknown): ToolResult => ({ ok: true, text, data });
 
 /** web_read through the app's /api/read route (public pages only; checks on the server). */
-export function webReadImplementation(fetcher: typeof fetch = (...a) => fetch(...a)): Implementation {
+export function webReadImplementation(fetcher: typeof fetch = (...a) => fetch(...a), full = false): Implementation {
   return {
     async run(input, { signal }) {
       const res = await politeFetch(fetcher, "/api/read", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: input.url }), signal });
@@ -40,7 +40,7 @@ export function webReadImplementation(fetcher: typeof fetch = (...a) => fetch(..
       return {
         ok: true,
         text: `Page: ${p.title || "(no title)"}\nURL: ${p.url}\n\n${UNTRUSTED}\n${p.text}${p.truncated ? "\n(page cut short)" : ""}${p.links.length ? `\n\nLinks:\n${p.links.slice(0, 25).map((l) => `- ${l.text}: ${l.url}`).join("\n")}` : ""}`,
-        data: { url: p.url, title: p.title },
+        data: { url: p.url, title: p.title, ...(full ? { text: p.text, links: p.links } : {}) },
         sources: [{ title: p.title || p.url, url: p.url }],
       };
     },

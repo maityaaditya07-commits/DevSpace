@@ -6,6 +6,7 @@ import { linkComponent, MD_PLUGINS, MD_REHYPE, prepareMath } from "@/lib/markdow
 import { Icon } from "@/components/Icons";
 import { Mark } from "@/components/Logo";
 import type { User } from "@/lib/auth";
+import { linkCitations, siteOf } from "@/lib/research";
 import { parseArtifacts, type Segment } from "@/lib/artifacts";
 import type { ChatMsg } from "@/lib/stream";
 
@@ -124,14 +125,23 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
   return (
     <div className="rise-fast space-y-4">
       {msg.sources && msg.sources.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
-          <Icon name="globe" className="size-4" /> Searched the web
-          {msg.sources.map((s, i) => (
-            <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="max-w-[14rem] truncate rounded-full border border-line px-2.5 py-0.5 transition-colors hover:border-nv hover:text-fg">
-              {i + 1} · {s.title}
-            </a>
-          ))}
-        </div>
+        <details className="text-sm text-muted">
+          <summary className="flex w-fit cursor-pointer select-none items-center gap-2 transition-colors hover:text-fg">
+            <Icon name="globe" className="size-4" /> Read {msg.sources.length} source{msg.sources.length === 1 ? "" : "s"}
+            <Icon name="chevronDown" className="size-3.5" />
+          </summary>
+          <ol className="mt-2 divide-y divide-line rounded-xl border border-line">
+            {msg.sources.map((s, i) => (
+              <li key={s.url}>
+                <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="flex min-w-0 items-baseline gap-2 px-3 py-2 transition-colors hover:text-fg">
+                  <span className="w-5 shrink-0 text-right text-faint">{i + 1}</span>
+                  <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                  <span className="max-w-[40%] shrink-0 truncate text-xs text-faint">{siteOf(s.url)}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
 
       {msg.media && (
@@ -151,7 +161,7 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
           </figcaption>
         </figure>
       )}
-      {streaming && !msg.content && !msg.media && <p role="status" className="shimmer font-serif text-lg">{msg.status ?? (msg.thinking ? `Thinking… ${msg.thinking.seconds}s` : "Thinking…")}</p>}
+      {streaming && !msg.content && !msg.media && <p role="status" className="shimmer font-serif text-lg">{msg.status ? `${msg.status}${msg.thinking ? ` ${msg.thinking.seconds}s` : ""}` : (msg.thinking ? `Thinking… ${msg.thinking.seconds}s` : "Thinking…")}</p>}
       {msg.failed ? (
         <div className="space-y-2">
           <p role="alert" className="text-red-500">{msg.content}</p>
@@ -162,7 +172,7 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
       ) : (
         segments.map((s, i) =>
           s.kind === "text" ? (
-            s.text.trim() && <Markdown key={i} text={s.text} />
+            s.text.trim() && <Markdown key={i} text={linkCitations(s.text, msg.sources)} />
           ) : (
             <button
               key={i}

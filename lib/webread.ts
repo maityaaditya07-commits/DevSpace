@@ -18,7 +18,8 @@ export class ReadError extends Error {
 }
 
 const MAX_BYTES = 2_000_000;
-const MAX_TEXT = 20_000;
+export const MAX_TEXT = 20_000;
+const MAX_PDF = 4_000_000; // what the PDF reader takes
 const UA = "DevSpaceReader/1.0 (+fan project; reads public pages for a user's research)";
 
 /** True for addresses that are not on the public internet. */
@@ -169,7 +170,7 @@ export function htmlToPage(html: string, base: URL): Omit<Page, "url" | "truncat
 }
 
 /** Reads one public page. Redirects are followed by hand (at most 5) so each hop is checked and pinned again. */
-export async function readPage(raw: string, o: { fetcher?: typeof fetch; lookup?: Lookup; signal?: AbortSignal } = {}): Promise<Page> {
+export async function readPage(raw: string, o: { fetcher?: typeof fetch; lookup?: Lookup; signal?: AbortSignal; pdf?: (bytes: Uint8Array) => Promise<string> } = {}): Promise<Page> {
   let { url: u, address } = await resolvePublicUrl(raw, o.lookup);
   const fetcherFor = (addr: string) => o.fetcher ?? pinnedFetch(addr);
   if (!(await robotsAllow(u, fetcherFor(address)))) throw new ReadError("robots", `${u.hostname} asks automated readers not to read this page (robots.txt).`);
@@ -187,8 +188,10 @@ export async function readPage(raw: string, o: { fetcher?: typeof fetch; lookup?
   if (res.status === 401 || res.status === 403) throw new ReadError("forbidden", `${u.hostname} requires signing in or refused access (${res.status}). DevSpace does not get around that.`);
   if (!res.ok) throw new ReadError("http", `${u.hostname} answered ${res.status}.`);
   const type = res.headers.get("content-type") ?? "";
-  if (!/text\/(html|plain)|application\/(xhtml\+xml|json|xml)/i.test(type)) throw new ReadError("type", `Not a readable page (${type.split(";")[0] || "unknown type"}).`);
-  // Read at most MAX_BYTES.
+  const isPdf = /application\/pdf/i.test(type) && !!o.pdf;
+  if (!isPdf && !/text\/(html|plain|markdown|csv|xml)|application\/(xhtml\+xml|json|xml|rss\+xml|atom\+xml)/i.test(type)) throw new ReadError("type", `Not a readable page (${type.split(";")[0] || "unknown type"}).`);
+  // Read at most MAX_BYTES (a PDF is only readable whole).
+  const most = isPdf ? MAX_PDF : MAX_BYTES;
   const reader = res.body?.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -197,8 +200,13 @@ export async function readPage(raw: string, o: { fetcher?: typeof fetch; lookup?
     for (let r = await reader.read(); !r.done; r = await reader.read()) {
       chunks.push(r.value);
       size += r.value.length;
-      if (size >= MAX_BYTES) { cut = true; await reader.cancel().catch(() => {}); break; }
+      if (size >= most) { cut = true; await reader.cancel().catch(() => {}); break; }
     }
+  }
+  if (isPdf) {
+    if (cut) throw new ReadError("too_big", "The PDF is too large to read (over 4 MB).");
+    const text = await o.pdf!(Buffer.concat(chunks.map((c) => Buffer.from(c)))).catch((e: Error) => { throw new ReadError("type", `The PDF could not be read: ${e.message}`); });
+    return { url: u.href, title: /^#{1,3}\s+(.{3,150})$/m.exec(text)?.[1] ?? decodeURIComponent(u.pathname.split("/").pop() || u.hostname), text: text.slice(0, MAX_TEXT), links: [], truncated: text.length > MAX_TEXT };
   }
   const raw2 = new TextDecoder().decode(Buffer.concat(chunks.map((c) => Buffer.from(c))));
   if (/html|xml/i.test(type)) {

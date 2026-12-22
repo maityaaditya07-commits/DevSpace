@@ -20,8 +20,8 @@ export const LIMITS: Record<Kind, Window[]> = {
   video: [w(HOUR, 3, "hour"), w(DAY, 8, "day")],
   transcribe: [w(MIN, 10, "minute"), w(DAY, 200, "day")],
   extract: [w(MIN, 6, "minute"), w(DAY, 100, "day")],
-  search: [w(MIN, 10, "minute"), w(DAY, 200, "day")],
-  read: [w(MIN, 20, "minute"), w(DAY, 400, "day")],
+  search: [w(MIN, 20, "minute"), w(DAY, 200, "day")], // one deep research in Chat makes up to 7
+  read: [w(MIN, 40, "minute"), w(DAY, 400, "day")],
   models: [w(MIN, 30, "minute")],
   health: [w(MIN, 10, "minute"), w(DAY, 500, "day")],
 };
