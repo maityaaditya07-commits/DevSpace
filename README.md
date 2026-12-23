@@ -1,3 +1,5 @@
+<img src="public/logo.svg" alt="DevSpace logo" width="72" />
+
 # DevSpace
 
 An AI workspace with three modes (Chat, Cowork and Code) that runs NVIDIA, Gemini, your own cloud models and local models.

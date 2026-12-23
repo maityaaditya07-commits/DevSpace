@@ -122,7 +122,7 @@ export default function Landing() {
           <div className="max-w-3xl space-y-2 text-sm text-faint">
             <p className="font-medium text-muted">Disclaimer</p>
             <p>{APP_NAME} is not an official NVIDIA product. It is a fan-made project by {AUTHOR}, a first-year student, and is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation.</p>
-            <p>NVIDIA, the NVIDIA logo and Nemotron are trademarks or registered trademarks of NVIDIA Corporation. Gemini is a trademark of Google LLC. All other trademarks belong to their owners.</p>
+            <p>NVIDIA and Nemotron are trademarks or registered trademarks of NVIDIA Corporation. Gemini is a trademark of Google LLC. All other trademarks belong to their owners.</p>
           </div>
         </div>
       </footer>

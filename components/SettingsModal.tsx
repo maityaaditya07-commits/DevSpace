@@ -115,7 +115,7 @@ function Appearance() {
             <p className="text-xs text-faint">Drives buttons, active indicators and keyword highlights</p>
           </div>
           {accent !== DEFAULT_ACCENT && (
-            <button onClick={() => setAccent(DEFAULT_ACCENT)} className="text-xs text-muted hover:text-fg">Reset to NVIDIA green</button>
+            <button onClick={() => setAccent(DEFAULT_ACCENT)} className="text-xs text-muted hover:text-fg">Reset to DevSpace green</button>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
