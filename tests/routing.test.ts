@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { joinChunk } from "../lib/restart";
-import { describe, test } from "node:test";
+import { beforeEach, describe, test } from "node:test";
 import { budgetFor, fitMessages, totalTokens, UNKNOWN_BUDGET } from "../lib/budget";
 import { detectCapabilities } from "../lib/capabilities";
 import { browserHost, runCodeTurn } from "../lib/code/engine";
@@ -12,7 +12,7 @@ import { ToolRegistry } from "../lib/engine/tools";
 import type { ModelPort } from "../lib/engine/types";
 import { NO_GIT } from "../lib/git";
 import { BUILTIN_MODELS, DEFAULT_TIERS, type Model } from "../lib/models";
-import { makePort } from "../lib/router";
+import { clearResting, makePort } from "../lib/router";
 import { DEFAULT_ROUTING, route, type RouteInput } from "../lib/routing";
 import { keysOf, redactSecrets, REDACTED } from "../lib/secrets";
 import type { Connections } from "../lib/settings";
@@ -23,6 +23,8 @@ import type { Workspace } from "../lib/workspace";
 const [flash, superM, lightning, ultra] = BUILTIN_MODELS;
 const conn: Connections = { geminiKey: "AIzaTHISISMYKEY1234567890", endpoints: [{ id: "custom", name: "Custom", url: "http://custom.test/v1", key: "", models: ["my-model"] }], localUrl: "http://localhost:11434", serviceUrl: "", serviceToken: "" };
 const input = (over: Partial<RouteInput> = {}): RouteInput => ({ models: BUILTIN_MODELS, available: () => true, routing: DEFAULT_ROUTING, picked: superM.id, power: "medium", defaultTiers: DEFAULT_TIERS, ...over });
+
+beforeEach(() => clearResting()); // which models just failed is remembered for the page: not between tests
 
 describe("routing", () => {
   test("each mode uses its own model; light jobs go to a light model; planning can differ", () => {
@@ -159,6 +161,10 @@ describe("fallback", () => {
       const port = makePort(r(superM, [ultra]), conn, caps, { onFallback: (a, b) => switched.push(`${a.id}->${b.id}`) })!;
       assert.equal(await drain(port.stream([{ role: "user", content: "hi" }], new AbortController().signal)), `from ${ultra.id}`);
       assert.deepEqual(switched, [`${superM.id}->${ultra.id}`]);
+      calls.length = 0;
+      await drain(port.stream([{ role: "user", content: "again" }], new AbortController().signal));
+      assert.deepEqual(calls, [ultra.id], "the busy model is not waited for again on the next call");
+      clearResting();
       mode = "auth";
       await assert.rejects(drain(port.stream([{ role: "user", content: "hi" }], new AbortController().signal)), /rejected/);
       mode = "midway";

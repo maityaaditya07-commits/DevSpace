@@ -4,6 +4,7 @@ import type { ApiMsg } from "../stream";
 import { todayLine } from "../today";
 import { describeTools, type Tool } from "./tools";
 import type { Mode, Step, Task } from "./types";
+import { linksIn, researchLevel } from "../research";
 import { isRole, MIN_TEAM_STEPS, ROLES, teamPrompt } from "./agents";
 
 export const MAX_STEPS = 8;
@@ -21,7 +22,7 @@ export function planPrompt(task: Task, tools: Tool[], power: Power, reason?: str
 <step id="s1" tools="web_search" after="">Find current sources about the topic</step>
 <step id="s2" tools="" after="s1">Write report.md summarising the findings with citations</step>
 </plan>
-Rules: 1 to ${MAX_STEPS} steps. Each step is one concrete action with a checkable result. "after" lists the ids of steps it needs. Only use the tools listed above; leave tools empty for thinking and writing steps. Steps that need facts from the world must use a tool; if no tool can get them, plan to state the assumption instead. The final step(s) write the deliverable files and name them.`,
+Rules: use as few steps as the goal really needs: 1 or 2 for most goals, never more than ${MAX_STEPS}. Every step costs the user time, so never add steps for outlining, reviewing, formatting or summarising; do that inside the step that writes. Lookups that don't need each other have an empty "after", so they run at the same time. Each step is one concrete action with a checkable result. "after" lists the ids of steps it needs. Only use the tools listed above; leave tools empty for thinking and writing steps. Steps that need facts from the world must use a tool; if no tool can get them, plan to state the assumption instead. If the user wants a file, the final step writes it and names it; if they want an answer or explanation, the final step gives it in full, without a file.`,
     task.subagents ? teamPrompt() : "",
     task.mode === "ask"
       ? `CHECK-IN MODE: if the goal is ambiguous in a way that changes the result, ask instead of planning, with at most two short questions: <question>...</question>`
@@ -37,6 +38,32 @@ Rules: 1 to ${MAX_STEPS} steps. Each step is one concrete action with a checkabl
     ...conversation(task).map((m) => ({ role: m.role, content: m.content + attachmentText(m.attachments) })),
     ...(context.length ? [{ role: "user" as const, content: context.join("\n\n") }] : []),
   ];
+}
+
+const WORK = /\b(?:create|write|draft|build|make|design|generate|prepare|produce|develop|implement|fix|edit|update (?:the|my|this)|rewrite|translate|convert|organi[sz]e|plan|schedule|book|buy|order|send|fill|open|click|log ?in|sign ?in|download|upload|save|export|run|test|compare|file|folder|document|doc|report|spreadsheet|sheet|csv|json|html|pdf|markdown|slides?|presentation|website|web ?page|app|script|code|program|essay|article|email|letter|resume|cv|step \d|then)\b/i;
+
+/**
+ * A plain question ("partial differentiation", "stock market updates") needs no project plan: it becomes one step
+ * without asking a model. Anything that asks for work, files or several parts is planned as before.
+ */
+export function directStep(task: Task, toolNames: string[]): Step | null {
+  const m = task.messages[task.messages.length - 1];
+  if (!m || m.role !== "user" || m.attachments?.length || task.mode !== "auto" || task.subagents || task.folder || task.replanReason?.startsWith("step ")) return null;
+  const goal = m.content.trim();
+  if (!goal || goal.length > 240 || goal.split("\n").length > 3 || WORK.test(goal) || linksIn(goal).length) return null;
+  const web = toolNames.includes("web_search");
+  const level = researchLevel(goal, false);
+  if (level === "deep" || (level === "quick" && !web)) return null;
+  const taken = new Set(task.plan.map((s) => s.id));
+  let n = 1;
+  while (taken.has(`s${n}`)) n++;
+  const about = goal.replace(/\s+/g, " ");
+  return {
+    id: `s${n}`,
+    description: level === "quick" ? `Look up and answer: ${about}` : `Answer: ${about}`,
+    status: "pending", dependsOn: [], tools: level === "quick" ? ["web_search"] : [], retries: 0, transcript: [],
+    input: "Put the complete answer for the user inside <step_result>, clearly explained; do not write a file.",
+  };
 }
 
 /** The task's conversation for prompts: a summary of the older part (long tasks), then the recent messages. */

@@ -10,7 +10,7 @@ import { MAX_CALLS_PER_REPLY, observation, stepMessages } from "./executor";
 import { addUsage, reviewVerdict, ROLES, specialistMessages, toolsFor } from "./agents";
 import { assessStep, backoff, classifyError, type RawDeliverable, MAX_REPLANS, MAX_STEP_RETRIES, MAX_TOOL_ROUNDS, parseStepReply } from "./observe";
 import { decide } from "./permissions";
-import { blockedSteps, conversation, nextBatch, parsePlan, planFinished, planPrompt } from "./planner";
+import { blockedSteps, conversation, directStep, nextBatch, parsePlan, planFinished, planPrompt } from "./planner";
 import type { TaskStore } from "./store";
 import { callKey, checkArgs, type ParsedCall, type Tool, type ToolRegistry } from "./tools";
 import { ACTIVE, FINISHED, type EventType, type HistoryEvent, type Mode, type ModelPort, type Step, type Task, type ToolResult } from "./types";
@@ -18,6 +18,7 @@ import { joinChunk } from "../restart";
 
 const HISTORY_LIMIT = 500;
 const MODEL_RETRIES = 3;
+const WAITING = "waiting"; // a call that needs the user's approval first
 
 export type RunnerOptions = {
   store: TaskStore;
@@ -337,13 +338,19 @@ export class Runner {
     port = port.plan ?? port; // a separate planning model, when routing chose one
     const tools = this.tools.usable(t.tools);
     const keep = t.plan.filter((s) => s.status === "done");
+    const direct = directStep(t, tools.map((x) => x.name));
+    if (direct) {
+      this.update(t.id, (x) => ({ ...x, plan: [...keep, direct], planVersion: x.planVersion + 1, replanReason: undefined, status: "running" }), ["plan", "A direct question: answering in one step."]);
+      return;
+    }
+    const quick = !this.careful();
     const messages = planPrompt(t, tools, this.power(), t.replanReason);
-    let text = await this.model(t.id, "plan", port, messages, signal);
+    let text = await this.model(t.id, "plan", port, messages, signal, "main", quick);
     this.check(signal);
     let parsed = parsePlan(text, tools.map((x) => x.name), keep, t.mode, !!t.subagents);
     if ("error" in parsed) {
       // one corrective attempt, with the problem spelled out
-      text = await this.model(t.id, "plan", port, [...messages, { role: "assistant", content: text }, { role: "user", content: `${parsed.error} Answer again using exactly the <plan><step id=".." tools=".." after="..">..</step></plan> format.` }], signal);
+      text = await this.model(t.id, "plan", port, [...messages, { role: "assistant", content: text }, { role: "user", content: `${parsed.error} Answer again using exactly the <plan><step id=".." tools=".." after="..">..</step></plan> format.` }], signal, "main", quick);
       this.check(signal);
       parsed = parsePlan(text, tools.map((x) => x.name), keep, t.mode, !!t.subagents);
     }
@@ -443,7 +450,7 @@ export class Runner {
         reply = last.content; // resuming: this reply's tool calls were not all answered yet
       } else {
         const messages = step.agent ? specialistMessages(t, step, tools, this.power()) : stepMessages(t, step, tools, this.power());
-        reply = await this.model(taskId, stepId, port, messages, signal, step.agent ?? "main");
+        reply = await this.model(taskId, stepId, port, messages, signal, step.agent ?? "main", step.tools.length > 0 && !this.careful());
         this.check(signal);
         this.updateStep(taskId, stepId, (s) => ({ ...s, transcript: [...s.transcript, { role: "assistant", content: reply }] }));
       }
@@ -533,55 +540,70 @@ export class Runner {
 
   private async runCalls(taskId: string, stepId: string, calls: ParsedCall[], signal: AbortSignal): Promise<string> {
     const lines: string[] = [];
-    for (const call of calls) {
-      const t = this.store.get(taskId)!;
-      const tool = this.tools.get(call.tool);
-      if (call.error) { lines.push(observation(call, `ERROR: ${call.error}`)); continue; }
-      const own = t.plan.find((s) => s.id === stepId);
-      if (!tool || !(own ? toolsFor(t, own) : t.tools).includes(call.tool)) { lines.push(observation(call, own?.agent ? `ERROR: the ${ROLES[own.agent].label} may not use ${call.tool}.` : "ERROR: this tool is not available in this task.")); continue; }
-      const why = tool.unavailable();
-      if (why) { lines.push(observation(call, `ERROR: unavailable: ${why}`)); continue; }
-      const bad = checkArgs(tool, call.args);
-      if (bad) { lines.push(observation(call, `ERROR: ${bad}`)); continue; }
-
-      const key = callKey(call.tool, call.args);
-      const prior = [...t.calls].reverse().find((c) => c.key === key && c.stepId === stepId);
-      if (prior?.status === "ok" && prior.result) {
-        lines.push(observation(call, prior.result)); // never repeat a call that already succeeded
-        continue;
+    // Lookups next to each other run at the same time; anything that changes something, or shares one browser, goes alone.
+    const together = (c: ParsedCall) => {
+      const tool = this.tools.get(c.tool);
+      return !c.error && tool?.risk === "read" && !tool.serviceGated && !tool.resource;
+    };
+    for (let i = 0; i < calls.length;) {
+      const group = [calls[i++]];
+      const keys = new Set([callKey(group[0].tool, group[0].args)]);
+      while (i < calls.length && together(group[0]) && together(calls[i]) && !keys.has(callKey(calls[i].tool, calls[i].args))) {
+        keys.add(callKey(calls[i].tool, calls[i].args));
+        group.push(calls[i++]);
       }
-      const uncertain = prior?.status === "unknown" && tool.risk !== "read";
-      // An action the local service held for the user: wait for the answer, then run it once with that approval.
-      const held = [...t.approvals].reverse().find((a) => a.stepId === stepId && a.serviceApproval && callKey(a.tool, a.args) === key);
-      if (held?.status === "pending") return "waiting";
-      if (held?.status === "denied") {
-        lines.push(observation(call, "ERROR: the user denied this action. Do not try it again; continue without it or explain what is missing."));
-        continue;
-      }
-      // Service-gated tools: the service decides per action (and asks), so the engine doesn't ask a second time.
-      const decision = uncertain ? "ask" : tool.serviceGated ? "allow" : decide(tool.risk, t.mode, tool.name, t.approvals);
-      if (decision === "deny") { lines.push(observation(call, "ERROR: not permitted.")); continue; }
-      if (decision === "ask") {
-        const approval = [...t.approvals].reverse().find((a) => a.stepId === stepId && callKey(a.tool, a.args) === key);
-        if (!approval) {
-          const preview = tool.preview?.(call.args) ?? `${tool.name} ${JSON.stringify(call.args)}`;
-          this.update(taskId, (x) => ({
-            ...x,
-            approvals: [...x.approvals, { id: this.makeId(), stepId, tool: tool.name, args: call.args, preview, risk: tool.risk, note: uncertain ? "This may already have run before DevSpace was closed." : undefined, status: "pending", at: this.now() }],
-          }), ["approval_request", `Needs your approval: ${preview}`, stepId]);
-          return "waiting";
-        }
-        if (approval.status === "pending") return "waiting";
-        if (approval.status === "denied") {
-          lines.push(observation(call, "ERROR: the user denied this action. Do not try it again; continue without it or explain what is missing."));
-          continue;
-        }
-      }
-      const result = await this.execute(taskId, stepId, tool, call, key, signal, held?.status === "approved" ? held.serviceApproval : undefined);
-      if (result.error?.code === "held") return "waiting";
-      lines.push(observation(call, result));
+      const results = await Promise.all(group.map((c) => this.runCall(taskId, stepId, c, signal)));
+      if (results.includes(WAITING)) return WAITING;
+      lines.push(...results);
     }
     return `Tool results:\n\n${lines.join("\n\n")}`;
+  }
+
+  /** One call: checked, approved where needed, run once. Returns what the model is told, or WAITING for the user. */
+  private async runCall(taskId: string, stepId: string, call: ParsedCall, signal: AbortSignal): Promise<string> {
+    const t = this.store.get(taskId)!;
+    const tool = this.tools.get(call.tool);
+    if (call.error) return observation(call, `ERROR: ${call.error}`);
+    const own = t.plan.find((s) => s.id === stepId);
+    if (!tool || !(own ? toolsFor(t, own) : t.tools).includes(call.tool)) return observation(call, own?.agent ? `ERROR: the ${ROLES[own.agent].label} may not use ${call.tool}.` : "ERROR: this tool is not available in this task.");
+    const why = tool.unavailable();
+    if (why) return observation(call, `ERROR: unavailable: ${why}`);
+    const bad = checkArgs(tool, call.args);
+    if (bad) return observation(call, `ERROR: ${bad}`);
+
+    const key = callKey(call.tool, call.args);
+    const prior = [...t.calls].reverse().find((c) => c.key === key && c.stepId === stepId);
+    if (prior?.status === "ok" && prior.result) {
+      return observation(call, prior.result); // never repeat a call that already succeeded
+    }
+    const uncertain = prior?.status === "unknown" && tool.risk !== "read";
+    // An action the local service held for the user: wait for the answer, then run it once with that approval.
+    const held = [...t.approvals].reverse().find((a) => a.stepId === stepId && a.serviceApproval && callKey(a.tool, a.args) === key);
+    if (held?.status === "pending") return "waiting";
+    if (held?.status === "denied") {
+      return observation(call, "ERROR: the user denied this action. Do not try it again; continue without it or explain what is missing.");
+    }
+    // Service-gated tools: the service decides per action (and asks), so the engine doesn't ask a second time.
+    const decision = uncertain ? "ask" : tool.serviceGated ? "allow" : decide(tool.risk, t.mode, tool.name, t.approvals);
+    if (decision === "deny") return observation(call, "ERROR: not permitted.");
+    if (decision === "ask") {
+      const approval = [...t.approvals].reverse().find((a) => a.stepId === stepId && callKey(a.tool, a.args) === key);
+      if (!approval) {
+        const preview = tool.preview?.(call.args) ?? `${tool.name} ${JSON.stringify(call.args)}`;
+        this.update(taskId, (x) => ({
+          ...x,
+          approvals: [...x.approvals, { id: this.makeId(), stepId, tool: tool.name, args: call.args, preview, risk: tool.risk, note: uncertain ? "This may already have run before DevSpace was closed." : undefined, status: "pending", at: this.now() }],
+        }), ["approval_request", `Needs your approval: ${preview}`, stepId]);
+        return "waiting";
+      }
+      if (approval.status === "pending") return "waiting";
+      if (approval.status === "denied") {
+        return observation(call, "ERROR: the user denied this action. Do not try it again; continue without it or explain what is missing.");
+      }
+    }
+    const result = await this.execute(taskId, stepId, tool, call, key, signal, held?.status === "approved" ? held.serviceApproval : undefined);
+    if (result.error?.code === "held") return "waiting";
+    return observation(call, result);
   }
 
   private async execute(taskId: string, stepId: string, tool: Tool, call: ParsedCall, key: string, signal: AbortSignal, approval?: string): Promise<ToolResult> {
@@ -653,12 +675,12 @@ export class Runner {
 
   // ------------------------------------------------------------ model calls, state helpers
 
-  private async model(taskId: string, liveKey: string, port: ModelPort, messages: ApiMsg[], signal: AbortSignal, owner = "main"): Promise<string> {
+  private async model(taskId: string, liveKey: string, port: ModelPort, messages: ApiMsg[], signal: AbortSignal, owner = "main", quick = false): Promise<string> {
     for (let attempt = 0; ; attempt++) {
       let text = "";
       let reported: { input: number | null; output: number | null } | null = null;
       try {
-        for await (const chunk of port.stream(fitMessages(messages, port.budget ?? UNKNOWN_BUDGET).messages, signal, { onUsage: (u) => { reported = u; } })) {
+        for await (const chunk of port.stream(fitMessages(messages, port.budget ?? UNKNOWN_BUDGET).messages, signal, { quick, onUsage: (u) => { reported = u; } })) {
           text = joinChunk(text, chunk);
           this.setLive(taskId, liveKey, text);
         }
@@ -675,6 +697,9 @@ export class Runner {
       }
     }
   }
+
+  /** High and Max: the user asked for depth, so nothing skips its thinking. Below that, planning and lookups do. */
+  private careful = () => this.power() === "high" || this.power() === "max";
 
   /** After pause or cancel, stop before touching state again. */
   private check(signal: AbortSignal) {

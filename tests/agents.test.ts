@@ -144,7 +144,7 @@ describe("specialists in a running task", () => {
         yield "<step_result>done</step_result>";
       },
     };
-    const id = r.create({ goal: "x", mode: "auto", tools: ["web_search"], subagents: true }, port);
+    const id = r.create({ goal: "Write x", mode: "auto", tools: ["web_search"], subagents: true }, port);
     for (let i = 0; i < 50 && store.get(id)?.plan.find((s) => s.id === "s1")?.status !== "running"; i++) await new Promise((res) => setTimeout(res, 5));
     r.stopStep(id, "s1");
     await r.settled();
@@ -181,7 +181,7 @@ describe("specialists in a running task", () => {
         yield "<step_result>C done</step_result>";
       },
     };
-    const id = r.create({ goal: "x", mode: "auto", tools: ["web_search", "web_read"] }, port);
+    const id = r.create({ goal: "Write x", mode: "auto", tools: ["web_search", "web_read"] }, port);
     await r.settled();
     const t = store.get(id)!;
     assert.match(t.history.map((h) => h.text).join("\n"), /out\.md is being written by step s1/);

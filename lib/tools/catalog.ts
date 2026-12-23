@@ -48,7 +48,7 @@ export const CATALOG: ToolDefinition[] = [
   // ---------------------------------------------------------------- research
   {
     name: "web_search", category: "research", risk: "read", timeoutMs: 95_000, requires: ["network"],
-    description: "Search the web. Returns result titles, URLs and short snippets only (pages are not opened).",
+    description: "Search the web. Returns titles, URLs and excerpts of the pages.",
     input: obj({ query: str("What to search for", { minLength: 1, maxLength: 300 }), topic: { type: "string", enum: ["general", "news"], description: "news for current events" } }, ["query"]),
     output: { type: "array", items: { type: "object", additionalProperties: true, properties: { title: { type: "string" }, url: { type: "string" }, snippet: { type: "string" } }, required: ["url"] } },
     preview: (a) => `Search the web for "${s(a.query)}"`,

@@ -39,7 +39,7 @@ Types: markdown, html, csv, json, code, text. Writing a file with the same name 
     `Plan:\n${plan}`,
     earlier && `Results of completed steps:\n${earlier}`,
     files && `Deliverables so far: ${files}`,
-    `Your step: ${step.id}: ${step.description}${step.tools.length ? `\nThis step needs: ${step.tools.join(", ")}` : ""}${step.input ? `\nImportant: ${step.input}` : ""}\nDo only this step: the other steps of the plan do the rest, so don't do their work. Most steps need one to three rounds of tool calls.`,
+    `Your step: ${step.id}: ${step.description}${step.tools.length ? `\nThis step needs: ${step.tools.join(", ")}` : ""}${step.input ? `\nImportant: ${step.input}` : ""}\nDo only this step: the other steps of the plan do the rest, so don't do their work. Each round takes time: put the tool calls you need into one reply (they run together), and finish as soon as you have enough. Most steps need one round of tool calls.`,
   ].filter(Boolean).join("\n\n");
 
   return [{ role: "system", content: system }, { role: "user", content: brief }, ...step.transcript];

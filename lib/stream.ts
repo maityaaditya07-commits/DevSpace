@@ -206,6 +206,15 @@ export function joinContinuation(before: string, head: string): { restart: boole
 const SAME_MODEL_RESTARTS = 2;
 const LONG_THINK_MS = 150_000;
 
+/** Low and Medium: hidden thinking that has not led to an answer by now is dropped, and the model answers directly. */
+export const THINK_LIMIT_MS = 45_000;
+/** A provider that sends nothing at all for this long has stalled: the next model takes over. */
+export const STALL_MS = 75_000;
+const careful = (power?: Power) => power === "high" || power === "max"; // the user asked for depth: more time
+/** Models whose hidden thinking DevSpace can switch off (app/api/chat: nemotronThinkingOff, reasoningEffort). */
+const canSkipThinking = (m: Model) => (m.provider === "nvidia" && /nemotron/i.test(m.id)) || (m.provider !== "custom" && m.provider !== "ollama" && /gpt-oss/i.test(m.id));
+class ThoughtTooLong extends Error {}
+
 /**
  * Streams a reply, surviving connection problems. A request that fails before any text is sent again. A reply cut
  * off partway (a phone that went to the background, a network change, a host's time limit) is answered again from
@@ -258,6 +267,7 @@ export async function* streamChat(request: Request) {
       if (partial) yield partial;
       return;
     } catch (e) {
+      if (e instanceof ThoughtTooLong) { noThinking = true; continue; } // nothing was written yet: ask again, without thinking
       if (request.signal?.aborted || !isDrop(e)) {
         if (partial) yield partial; // not recoverable here: show everything that arrived
         throw e;
@@ -348,6 +358,26 @@ async function* attemptStream({ model, messages: raw, conn, signal, power, onUsa
   }
 
   const reader = res.body.getReader();
+  // The server's keep-alive comments don't count as progress: only the model's own events do.
+  let lastEvent = Date.now();
+  let thinkingSince = 0;
+  const thinkCap = !noThinking && !careful(power) && canSkipThinking(model);
+  const stallMs = careful(power) ? STALL_MS * 2 : STALL_MS;
+  const nextChunk = async () => {
+    if (direct) return reader.read(); // your own machine may need minutes to load a model
+    const thinkLeft = thinkCap && thinkingSince && !answered ? thinkingSince + THINK_LIMIT_MS - Date.now() : Infinity;
+    if (thinkLeft <= 0) throw new ThoughtTooLong(); // checked first: a steady flow of thoughts would always beat a timer
+    const stallLeft = lastEvent + stallMs - Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(thinkLeft < stallLeft ? new ThoughtTooLong() : new ProviderError(`${model.label} stopped responding.`)), Math.max(0, Math.min(thinkLeft, stallLeft)));
+    });
+    try {
+      return await Promise.race([reader.read(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const decoder = new TextDecoder();
   let buffer = "";
   let usage: Usage | null = null;
@@ -366,9 +396,9 @@ async function* attemptStream({ model, messages: raw, conn, signal, power, onUsa
     for (;;) {
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
-        chunk = await reader.read();
+        chunk = await nextChunk();
       } catch (e) {
-        if (signal?.aborted) throw e;
+        if (signal?.aborted || e instanceof ThoughtTooLong || e instanceof ProviderError) throw e;
         throw new NetworkError(offline() ? "Network error: you went offline during the reply. Reconnect, then press Retry." : "Network error: the connection dropped during the reply. Press Retry.");
       }
       const { done, value } = chunk;
@@ -379,9 +409,10 @@ async function* attemptStream({ model, messages: raw, conn, signal, power, onUsa
         const event = readEvent(line);
         if (event === DONE) { sawDone = true; check(); return; }
         if (!event) { if (!line.startsWith("data:") && !line.startsWith(":") && stray.length < 4000) stray += line; continue; }
+        lastEvent = Date.now();
         if (event.usage) usage = event.usage;
         if (event.finish) finish = event.finish;
-        if (event.thinking) onThinking?.(event.thinking);
+        if (event.thinking) { thinkingSince ||= Date.now(); onThinking?.(event.thinking); }
         if (event.text) {
           if (!answered) { answered = true; report(model, true); }
           yield event.text;

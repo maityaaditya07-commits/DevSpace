@@ -58,7 +58,8 @@ export function assessStep(step: Step, reply: StepReply, calls: ToolCallRecord[]
   }
   const cut = reply.deliverables.filter((d) => !d.complete).map((d) => d.name);
   if (cut.length) return { done: false, feedback: `The deliverable ${cut.join(", ")} was cut off. Write it again in full.` };
-  const output = reply.result ?? (needed.length ? null : reply.prose);
+  // A full answer without the closing tag still counts once the tool really ran; asking again would only repeat it.
+  const output = reply.result ?? (!needed.length || (!reply.calls.length && reply.prose.length >= 200) ? reply.prose : null);
   if (!output) return { done: false, feedback: "Finish the step with <step_result>what you did and found</step_result>." };
   return { done: true, output };
 }

@@ -56,16 +56,29 @@ export type PortEvents = {
   onTrimmed?: (model: Model, what: { omitted: number; shortened: boolean }) => void;
 };
 
+// A model that just failed is asked last for a while. Without this, every call of a task waits for the same busy
+// model again before moving on. Kept for this page only; a reply from the model clears it.
+const REST_MS = 3 * 60_000;
+const resting = new Map<string, number>();
+const isResting = (m: Model) => (resting.get(pickId(m)) ?? 0) > Date.now();
+const rest = (m: Model, e: unknown) => {
+  const asked = e instanceof RateLimitError ? e.retryAfterMs : null;
+  resting.set(pickId(m), Date.now() + (asked === null ? REST_MS : Math.min(REST_MS, Math.max(5_000, asked))));
+};
+/** For tests: forget which models failed. */
+export const clearResting = () => resting.clear();
+
 /** A ModelPort for one routing decision. Prompts are fitted to each model's budget before sending. */
 export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Capabilities, events: PortEvents = {}, power?: Power): ModelPort | null {
   const primary = r.primary;
   if (!primary) return null;
-  const candidates = [primary, ...r.fallbacks];
+  const all = [primary, ...r.fallbacks];
   return {
     label: primary.label,
     budget: budgetFor(capsOf(pickId(primary))).tokens,
-    async *stream(messages: ApiMsg[], signal: AbortSignal, meta?: { onUsage?: (u: { input: number | null; output: number | null }) => void; onThinking?: (text: string) => void }) {
+    async *stream(messages: ApiMsg[], signal: AbortSignal, meta?: { onUsage?: (u: { input: number | null; output: number | null }) => void; onThinking?: (text: string) => void; quick?: boolean }) {
       let last: unknown;
+      const candidates = [...all.filter((m) => !isResting(m)), ...all.filter(isResting)];
       for (let i = 0; i < candidates.length; i++) {
         const model = candidates[i];
         let yielded = false;
@@ -77,7 +90,7 @@ export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Ca
           for (let k = 0; ; k++) {
             const fit = fitMessages(messages, budgets[k]);
             try {
-              for await (const chunk of streamChat({ model, messages: fit.messages, conn, signal, power, onThinking: meta?.onThinking, onUsage: (u) => { events.onUsage?.(model, u); meta?.onUsage?.({ input: u.input, output: u.output ?? (u.total !== null && u.input !== null ? Math.max(0, u.total - u.input) : null) }); } })) {
+              for await (const chunk of streamChat({ model, messages: fit.messages, conn, signal, power, noThinking: meta?.quick, onThinking: meta?.onThinking, onUsage: (u) => { events.onUsage?.(model, u); meta?.onUsage?.({ input: u.input, output: u.output ?? (u.total !== null && u.input !== null ? Math.max(0, u.total - u.input) : null) }); } })) {
                 if (chunk !== RESTART) yielded = true;
                 yield chunk;
               }
@@ -87,6 +100,7 @@ export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Ca
               if (!(e instanceof ContextLimitError) || yielded || k + 1 >= budgets.length || signal.aborted) throw e;
             }
           }
+          resting.delete(pickId(model));
           events.onAnswered?.(model);
           return;
         } catch (e) {
@@ -97,6 +111,7 @@ export function makePort(r: Route, conn: Connections, capsOf: (id: string) => Ca
           const handOver = yielded ? e instanceof IncompleteError || e instanceof ProviderError || e instanceof NetworkError : shouldFallBack(e) || e instanceof ContextLimitError;
           if (!handOver) throw e;
           if (yielded) yield RESTART; // its unfinished text is on screen: the next model's answer replaces it
+          if (shouldFallBack(e)) rest(model, e);
           last = e;
           events.onFallback?.(model, candidates[i + 1], (e as Error).message);
         }

@@ -6,7 +6,7 @@ import { resilientStream } from "@/lib/sse";
 
 /** Long replies from thinking models can take minutes; 300 s is the most Vercel's free plan allows. */
 export const maxDuration = 300;
-const FIRST_RESPONSE_MS = 75_000;
+const FIRST_RESPONSE_MS = 45_000; // twice that at High and Max, which ask for depth
 
 // Fixed hosts only: this route never fetches a URL chosen by the client. NVIDIA's can be changed by the server's
 // own configuration (NVIDIA_BASE_URL, for a self-hosted NIM), never by a request.
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
   let target = { url: cloudP ? `${cloudBase(cloudP)}/chat/completions` : endpoint(provider as "gemini" | "nvidia"), key, model };
   // The power level as the model's own reasoning control, where one is known to work (measured: gpt-oss thinks
   // ~3.5x longer on "high" than "low"). Elsewhere the power level works through the system prompt only.
-  let effort = typeof power === "string" ? reasoningEffort(target.model, power) : null;
+  let effort = typeof power === "string" ? reasoningEffort(target.model, thinking === false ? "low" : power) : null;
   // Nemotron on NVIDIA can think for minutes. Measured on olympiad problems: thinking off answers in ~10 s but
   // misses hard ones; thinking on solves them in ~95 s. So only Low turns it off, and a client retrying after a
   // think that ran into the host's time limit asks for it off (`thinking: false`) to answer within the limit.
@@ -75,7 +75,7 @@ export async function POST(req: Request) {
     const ctl = new AbortController();
     const stop = () => ctl.abort();
     req.signal.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(stop, FIRST_RESPONSE_MS);
+    const timer = setTimeout(stop, power === "high" || power === "max" ? FIRST_RESPONSE_MS * 2 : FIRST_RESPONSE_MS);
     try {
       return await sendOnce(usage, ctl.signal);
     } finally {

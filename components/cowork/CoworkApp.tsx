@@ -18,6 +18,7 @@ import { RISK_LABEL } from "@/lib/engine/permissions";
 import { FINISHED, type Deliverable, type ModelPort, type Mode, type Step, type Task, type TaskStatus } from "@/lib/engine/types";
 import { missingConnection, useConnections, useModelChoice } from "@/lib/settings";
 import { setUserString, useUserString } from "@/lib/store";
+import { linksIn, researchLevel } from "@/lib/research";
 import { useRouter } from "@/lib/router";
 import { useLocalClient } from "@/lib/settings";
 import { BROWSER, DESKTOP, grantsFor } from "@/lib/tools/catalog";
@@ -182,7 +183,7 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
     setFiles([]);
     stick.current = true;
     if (!task) {
-      const id = runner.create({ goal, attachments: sending, mode: newMode, tools: toolsFor(newWeb, newFolder), folder: newFolder, subagents: newTeam }, port);
+      const id = runner.create({ goal, attachments: sending, mode: newMode, tools: toolsFor(newWeb || researchLevel(goal, false) !== "none" || linksIn(goal).length > 0, newFolder), folder: newFolder, subagents: newTeam }, port);
       setTaskId(id);
       setUserString("cowork:active", id);
     } else {
