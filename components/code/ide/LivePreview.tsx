@@ -16,8 +16,10 @@ export function useDevServer(client: LocalClient | null, root: string | null): D
     if (!client || !root) return;
     let live = true;
     client.devStatus(root).then((s) => { if (live) setState(s); }, () => {});
-    client.devProject(root).then((p) => { if (live) setProject(p); }, () => {});
-    return () => { live = false; };
+    const find = () => client.devProject(root).then((p) => { if (live) setProject(p); }, () => { if (live) again = setTimeout(find, 3000); }); // the service may just be restarting
+    let again: ReturnType<typeof setTimeout> | undefined;
+    void find();
+    return () => { live = false; clearTimeout(again); };
   }, [client, root, tick]);
   const active = state?.state === "starting" || state?.state === "running";
   useEffect(() => {
@@ -89,8 +91,8 @@ export default function LivePreview({ client, root, dev, onShowTerminal }: { cli
         <button onClick={onShowTerminal} className={btn} title="Show the server's terminal" aria-label="Show the server's terminal"><Icon name="terminal" className="size-3.5" /></button>
       </div>
 
-      {dev.error && <p className="border-b border-line px-3 py-1.5 text-xs text-red-500">{dev.error}</p>}
-      {url && probe && !probe.ok && <p className="border-b border-line bg-surface px-3 py-1.5 text-xs text-yellow-500">{probe.error ?? `The server answered with ${probe.status}.`}</p>}
+      {dev.error && <p className="border-b border-line px-3 py-1.5 text-xs text-danger">{dev.error}</p>}
+      {url && probe && !probe.ok && <p className="border-b border-line bg-surface px-3 py-1.5 text-xs text-warn">{probe.error ?? `The server answered with ${probe.status}.`}</p>}
 
       {target && !sameOrigin ? (
         <iframe
@@ -109,16 +111,16 @@ export default function LivePreview({ client, root, dev, onShowTerminal }: { cli
         </Center>
       ) : s?.state === "failed" || s?.state === "exited" ? (
         <Center>
-          <p className={s.state === "failed" ? "text-red-500" : "text-muted"}>{s.state === "failed" ? `The dev server stopped with an error (exit ${s.code ?? "?"}).` : "The dev server stopped."}</p>
+          <p className={s.state === "failed" ? "text-danger" : "text-muted"}>{s.state === "failed" ? `The dev server stopped with an error (exit ${s.code ?? "?"}).` : "The dev server stopped."}</p>
           {s.output && <Output text={s.output} />}
-          <button onClick={() => void dev.start()} className="mt-3 rounded bg-nv px-3 py-1 font-medium text-black">Start again</button>
+          <button onClick={() => void dev.start()} className="mt-3 rounded bg-nv px-3 py-1 font-medium text-on-nv">Start again</button>
         </Center>
       ) : (
         <Center>
           {dev.project?.suggested ? (
             <>
               <p className="text-muted">{dev.project.framework ? `${dev.project.framework} project. ` : ""}Start the dev server to preview it.</p>
-              <button onClick={() => void dev.start()} className="mt-3 rounded bg-nv px-3 py-1.5 font-medium text-black">Run {dev.project.suggested}</button>
+              <button onClick={() => void dev.start()} className="mt-3 rounded bg-nv px-3 py-1.5 font-medium text-on-nv">Run {dev.project.suggested}</button>
               {dev.project.scripts.length > 1 && (
                 <p className="mt-3 flex flex-wrap justify-center gap-1.5 text-xs">
                   {dev.project.scripts.slice(0, 8).map((x) => <button key={x.name} onClick={() => void dev.start(x.name)} title={x.command} className="rounded border border-line px-2 py-0.5 text-muted hover:border-nv hover:text-fg">{x.name}</button>)}
@@ -126,7 +128,7 @@ export default function LivePreview({ client, root, dev, onShowTerminal }: { cli
               )}
             </>
           ) : (
-            <p className="text-muted">No dev or start script in package.json and no index.html, so there is nothing to start. Run your server in the terminal and DevSpace will not guess its address.</p>
+            <p className="text-muted">{!dev.project ? "Looking at the project…" : "No dev or start script in package.json and no index.html, so there is nothing to start. Run your server in the terminal and DevSpace will not guess its address."}</p>
           )}
         </Center>
       )}

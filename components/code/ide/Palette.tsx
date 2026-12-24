@@ -1,16 +1,22 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "@/components/Icons";
+import FileIcon from "./FileIcon";
+import type { ProjectSymbol } from "@/lib/code/definition";
 import { displayPath } from "@/lib/code/folders";
 import { fuzzyScore } from "@/lib/code/text";
 
 export type Command = { id: string; category?: string; label: string; keys?: string; run: () => void; when?: boolean };
 
 type Props = {
-  initial: string; // "" files, ">" commands, ":" go to line
+  initial: string; // "" files, ">" commands, "@" symbols in the file, "#" symbols in the project, ":" go to line, "?" help
   files: string[];
   recent: string[];
   commands: Command[];
+  symbols: () => { name: string; kind: string; from: number; depth: number }[]; // the open file's, read when asked for
+  onSymbol: (from: number) => void;
+  findSymbols: (term: string) => Promise<ProjectSymbol[]>; // in the whole project
+  onPlace: (path: string, line: number, col: number) => void;
+  onFiles: () => void; // the list of files is needed
   lines: number;
   onOpen: (path: string) => void;
   onGoto: (line: number, column?: number) => void;
@@ -18,18 +24,44 @@ type Props = {
   shortcutOf?: (c: Command) => string | undefined; // the shortcut in effect (the user's or the default)
 };
 
-type Item = { key: string; label: string; detail?: string; keys?: string; category?: string; run: () => void };
+type Item = { key: string; label: string; detail?: string; keys?: string; category?: string; run: () => void; start?: string };
+
+const HELP: [string, string][] = [["", "Go to a file by name"], [">", "Run a command"], ["@", "Go to a symbol in this file"], ["#", "Go to a symbol anywhere in the project"], [":", "Go to a line"]];
 
 /** Quick Open (Cmd/Ctrl+P), Command Palette (">", Cmd/Ctrl+Shift+P) and Go to Line (":", Ctrl+G) in one box. */
-export default function Palette({ initial, files, recent, commands, lines, onOpen, onGoto, onClose, shortcutOf }: Props) {
+export default function Palette({ initial, files, recent, commands, symbols, onSymbol, findSymbols, onPlace, onFiles, lines, onOpen, onGoto, onClose, shortcutOf }: Props) {
   const [value, setValue] = useState(initial);
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLUListElement>(null);
-  const mode = value.startsWith(">") ? "commands" : value.startsWith(":") ? "line" : "files";
+  const mode = value.startsWith(">") ? "commands" : value.startsWith(":") ? "line" : value.startsWith("@") ? "symbols" : value.startsWith("#") ? "project" : value.startsWith("?") ? "help" : "files";
+  const [found, setFound] = useState<{ term: string; list: ProjectSymbol[] } | null>(null);
   const term = mode === "files" ? value : value.slice(1).trim();
 
+  const needFiles = mode === "files" && !files.length;
+  useEffect(() => {
+    if (needFiles) onFiles();
+  }, [needFiles, onFiles]);
+  useEffect(() => {
+    if (mode !== "project" || !term) return;
+    let live = true;
+    const t = setTimeout(() => void findSymbols(term).then((list) => { if (live) setFound({ term, list }); }, () => { if (live) setFound({ term, list: [] }); }), 150);
+    return () => { live = false; clearTimeout(t); };
+  }, [mode, term, findSymbols]);
+  const searching = mode === "project" && !!term && found?.term !== term;
+
   const items = useMemo((): Item[] => {
+    if (mode === "help") return HELP.map(([key, label]) => ({ key: key || "files", label: key || "…", detail: label, run: () => {}, start: key }));
+    if (mode === "project") {
+      if (!term || !found) return [];
+      return found.list.map((s) => ({ s, score: fuzzyScore(s.name, term) })).sort((a, b) => b.score - a.score)
+        .map(({ s }, i) => ({ key: `${i}`, label: s.name, detail: `${s.kind} in ${displayPath(s.path)}:${s.line}`, run: () => onPlace(s.path, s.line, s.col) }));
+    }
     if (mode === "line") return [];
+    if (mode === "symbols") {
+      const all = symbols().map((s) => ({ s, score: term ? fuzzyScore(s.name, term) : 1 })).filter((x) => x.score > 0);
+      if (term) all.sort((a, b) => b.score - a.score);
+      return all.slice(0, 200).map(({ s }) => ({ key: `${s.from}`, label: `${term ? "" : "\u2003".repeat(s.depth)}${s.name}`, detail: s.kind, run: () => onSymbol(s.from) }));
+    }
     if (mode === "commands") {
       const scored = commands
         .filter((c) => c.when !== false)
@@ -62,7 +94,7 @@ export default function Palette({ initial, files, recent, commands, lines, onOpe
       const shown = displayPath(p);
       return { key: p, label: shown.split("/").pop()!, detail: shown.includes("/") ? shown.slice(0, shown.lastIndexOf("/")) : "", run: () => onOpen(p) };
     });
-  }, [mode, term, files, recent, commands, onOpen, shortcutOf]);
+  }, [mode, term, files, recent, commands, onOpen, shortcutOf, symbols, onSymbol, found, onPlace]);
 
   useEffect(() => {
     list.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: "nearest" });
@@ -77,6 +109,7 @@ export default function Palette({ initial, files, recent, commands, lines, onOpe
     }
     const item = items[i];
     if (!item) return;
+    if (item.start !== undefined) { setValue(item.start); setIndex(0); return; }
     onClose();
     item.run();
   }
@@ -94,7 +127,7 @@ export default function Palette({ initial, files, recent, commands, lines, onOpe
             else if (e.key === "ArrowUp") { e.preventDefault(); setIndex((i) => Math.max(0, i - 1)); }
             else if (e.key === "Enter") { e.preventDefault(); accept(); }
           }}
-          placeholder={mode === "files" ? "Search files by name (> for commands, : to go to a line)" : mode === "commands" ? "Type a command" : `Go to line (1-${lines}), e.g. 42 or 42:7`}
+          placeholder={mode === "files" ? "Search files by name (? shows what else you can do)" : mode === "commands" ? "Type a command" : mode === "symbols" ? "Go to a symbol in this file" : mode === "project" ? "Go to a symbol in the project" : mode === "help" ? "Choose what to search" : `Go to line (1-${lines}), e.g. 42 or 42:7`}
           aria-label="Command palette input"
           spellCheck={false}
           className="m-1.5 block h-8 w-[calc(100%-12px)] rounded border border-nv bg-bg px-2 text-[13px] outline-none"
@@ -103,16 +136,16 @@ export default function Palette({ initial, files, recent, commands, lines, onOpe
           <p className="px-3 pb-2.5 text-[13px] text-muted">{line ? `Go to line ${line[1]}${line[2] ? `, column ${line[2]}` : ""}.` : `Type a line number between 1 and ${lines}.`}</p>
         ) : (
           <ul ref={list} role="listbox" className="max-h-[50vh] overflow-y-auto pb-1.5">
-            {items.length === 0 && <li className="px-3 py-1.5 text-[13px] text-faint">{mode === "files" && !files.length ? "Loading files…" : "No matching results"}</li>}
+            {items.length === 0 && <li className="px-3 py-1.5 text-[13px] text-faint">{mode === "files" && !files.length ? "Loading files…" : searching ? "Searching…" : mode === "project" && !term ? "Type a function, class or variable name." : "No matching results"}</li>}
             {items.map((it, i) => {
               const showCat = mode === "commands" && it.category && (i === 0 || items[i - 1]?.category !== it.category);
               return (
                 <li key={it.key} data-i={i} role="option" aria-selected={i === index}>
                   {showCat && (
-                    <div className="px-3 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-faint">{it.category}</div>
+                    <div className="px-3 pt-2 pb-0.5 text-[10px] font-semibold text-faint">{it.category}</div>
                   )}
                   <button onMouseMove={() => setIndex(i)} onClick={() => accept(i)} className={`flex w-full items-center gap-2 px-3 py-1 text-left text-[13px] ${i === index ? "bg-surface-2 text-fg" : "text-muted"}`}>
-                    {mode === "files" && <Icon name="file" className="size-3.5 shrink-0 text-faint" />}
+                    {mode === "files" && <FileIcon path={it.label} className="w-5" />}
                     <span className="shrink-0 text-fg">{it.label}</span>
                     {it.detail && <span className="truncate text-xs text-faint">{it.detail}</span>}
                     {it.keys && <kbd className="ml-auto shrink-0 rounded border border-line px-1.5 font-sans text-[11px] text-faint">{it.keys}</kbd>}

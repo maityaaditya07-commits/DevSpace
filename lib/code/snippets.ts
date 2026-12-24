@@ -1,6 +1,8 @@
 // Built-in and user-defined code snippets for CodeMirror's autocompletion.
-import { snippetCompletion, type Completion } from "@codemirror/autocomplete";
-import { readUser } from "../store";
+import { completeFromList, snippetCompletion, type Completion, type CompletionSource } from "@codemirror/autocomplete";
+import { useMemo } from "react";
+import { readUser, useUserJson, writeUser } from "../store";
+import { readExtensions } from "./extensions";
 import type { LanguageId } from "./text";
 
 export type Snippet = { id: string; prefix: string; label: string; body: string; lang?: LanguageId | "all" };
@@ -20,18 +22,64 @@ const BUILTIN: Snippet[] = [
 
 const KEY = "ide-snippets";
 
-export function readUserSnippets(): Snippet[] {
-  if (typeof localStorage === "undefined") return [];
-  const raw = readUser<unknown[]>(KEY, []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((x): x is Snippet => !!x && typeof x === "object" && typeof (x as Snippet).prefix === "string" && typeof (x as Snippet).body === "string");
+const NONE: unknown[] = [];
+const clean = (raw: unknown): Snippet[] => (Array.isArray(raw) ? raw.filter((x): x is Snippet => !!x && typeof x === "object" && typeof (x as Snippet).prefix === "string" && !!(x as Snippet).prefix && typeof (x as Snippet).body === "string") : []);
+
+export const readUserSnippets = (): Snippet[] => (typeof localStorage === "undefined" ? [] : clean(readUser<unknown[]>(KEY, [])));
+export function useUserSnippets(): Snippet[] {
+  const raw = useUserJson<unknown[]>(KEY, NONE);
+  return useMemo(() => clean(raw), [raw]);
+}
+export const saveUserSnippets = (list: Snippet[]) => writeUser(KEY, clean(list));
+
+const VS_LANG: Record<string, LanguageId> = { javascriptreact: "jsx", typescriptreact: "tsx", shellscript: "shell", less: "scss" };
+
+/** A snippet body in VS Code's syntax ($1, ${1:name}, ${1|a,b|}, $0, $TM_...) as the editor's own. */
+export function bodyFromVsCode(body: string): string {
+  return body
+    .replace(/\$\{(\d+)\|([^,|}]*)[^}]*\|\}/g, "${$1:$2}") // choices: the first one is offered
+    .replace(/\$\{[A-Z_]+:([^}]*)\}/g, "$1") // variables: their default
+    .replace(/\$\{[A-Z_]+\}|\$[A-Z][A-Z_]+/g, "")
+    .replace(/(^|[^\\])\$(\d+)/g, "$1${$2}")
+    .replace(/\$\{0(:[^}]*)?\}/g, "${99$1}"); // $0 is where the cursor ends up
+}
+
+/** A VS Code snippets file: { "Name": { prefix, body, description, scope } }. `lang` is for files made for one language. */
+export function snippetsFromVsCode(file: unknown, lang: LanguageId | "all" = "all"): Snippet[] {
+  if (!file || typeof file !== "object" || Array.isArray(file)) throw new Error("That is not a snippets file.");
+  const out: Snippet[] = [];
+  for (const [name, raw] of Object.entries(file as Record<string, { prefix?: unknown; body?: unknown; description?: unknown; scope?: unknown }>)) {
+    const prefixes = (Array.isArray(raw?.prefix) ? raw.prefix : [raw?.prefix]).filter((p): p is string => typeof p === "string" && !!p);
+    const body = Array.isArray(raw?.body) ? raw.body.join("\n") : raw?.body;
+    if (typeof body !== "string") continue;
+    const scopes = typeof raw.scope === "string" ? raw.scope.split(",").map((s) => VS_LANG[s.trim()] ?? (s.trim() as LanguageId)) : [lang];
+    for (const prefix of prefixes) for (const l of scopes) out.push({ id: `${name}:${prefix}:${l}`, prefix, label: name, body: bodyFromVsCode(body), lang: l });
+  }
+  if (!out.length) throw new Error("No snippets found in that file.");
+  return out;
 }
 
 export function snippetsFor(lang: LanguageId): Completion[] {
   const isJs = lang === "javascript" || lang === "jsx" || lang === "typescript" || lang === "tsx";
   const isTs = lang === "typescript" || lang === "tsx";
-  const all = [...BUILTIN, ...readUserSnippets()];
+  const all = [...BUILTIN, ...readUserSnippets(), ...(typeof localStorage === "undefined" ? [] : readExtensions().filter((e) => e.enabled).flatMap((e) => clean(e.snippets)))];
   return all
     .filter((s) => !s.lang || s.lang === "all" || s.lang === lang || (isJs && s.lang === "javascript") || (isTs && s.lang === "typescript"))
     .map((s) => snippetCompletion(s.body, { label: s.prefix, detail: s.label, type: "snippet" }));
+}
+
+const sources = new Map<LanguageId, CompletionSource>();
+/** One lasting source per language: the editor tells sources apart by identity, so a new one per keystroke never gets to show its results. */
+export function snippetSource(lang: LanguageId): CompletionSource {
+  let source = sources.get(lang);
+  if (!source) sources.set(lang, (source = (ctx) => completeFromList(snippetsFor(lang))(ctx)));
+  return source;
+}
+
+const COVERED: Partial<Record<LanguageId, LanguageId[]>> = { jsx: ["javascript"], typescript: ["javascript"], tsx: ["javascript", "typescript"] };
+/** Drops repeats: the same snippet twice, or for a language that already gets it from another (JSX from JavaScript). */
+export function mergeSnippets(list: Snippet[]): Snippet[] {
+  const key = (s: Snippet, lang = s.lang ?? "all") => JSON.stringify([s.prefix, s.body, lang]);
+  const all = new Map(list.map((s) => [key(s), s]));
+  return [...all.values()].filter((s) => !s.lang || s.lang === "all" || !["all" as const, ...(COVERED[s.lang] ?? [])].some((l) => all.has(key(s, l))));
 }

@@ -174,7 +174,7 @@ const ToolCard = memo(function ToolCard({ msg, index, onCommand }: { msg: CodeMs
   );
 });
 
-const RISK_TONE: Record<string, string> = { low: "text-muted border-line", medium: "text-yellow-500 border-yellow-500/50", high: "text-orange-500 border-orange-500/60", critical: "text-danger border-danger/70" };
+const RISK_TONE: Record<string, string> = { low: "text-muted border-line", medium: "text-warn border-warn/50", high: "text-orange-500 border-orange-500/60", critical: "text-danger border-danger/70" };
 
 /** What the agent wants to do, how risky it is, and the choice. File changes can be inspected first. */
 function ApprovalCard({ exec, onAnswer }: { exec: Execution; onAnswer: (yes: boolean) => void }) {

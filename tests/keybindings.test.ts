@@ -7,6 +7,8 @@ import { conflicts, formatKeys, KeyMatcher, matches, parseKeys, recordEvent, res
 const ev = (key: string, code: string, mods: { meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean } = {}) =>
   ({ key, code, metaKey: !!mods.meta, ctrlKey: !!mods.ctrl, altKey: !!mods.alt, shiftKey: !!mods.shift });
 
+const LOOKS = { stickyScroll: true, bracketColors: true, indentGuides: true };
+
 describe("keyboard shortcuts", () => {
   test("Cmd on macOS, Ctrl elsewhere; shown the way each platform writes them", () => {
     const [save] = parseKeys("mod+s")!;
@@ -79,14 +81,14 @@ describe("editor settings", () => {
 
   test("new tabs get the current options; a change gives them new ones", () => {
     const adapter = editorAdapter(createSink());
-    setViewOptions({ wordWrap: false, whitespace: false, lineNumbers: true, tabSize: "auto" });
+    setViewOptions({ wordWrap: false, whitespace: false, lineNumbers: true, tabSize: "auto", ...LOOKS });
     const a = adapter.create("a.ts", "let x = 1;\n");
     const before = viewOptions.get(a);
-    setViewOptions({ wordWrap: true, whitespace: false, lineNumbers: true, tabSize: 4 });
+    setViewOptions({ wordWrap: true, whitespace: false, lineNumbers: true, tabSize: 4, ...LOOKS });
     const b = adapter.create("b.ts", "let y = 2;\n");
     assert.notEqual(viewOptions.get(b), before, "the new tab carries the new options");
     assert.equal(b.tabSize, 4, "a fixed tab size wins over the detected one");
     assert.equal(a.tabSize, 2, "the old tab keeps its options until it is shown again");
-    setViewOptions({ wordWrap: false, whitespace: false, lineNumbers: true, tabSize: "auto" });
+    setViewOptions({ wordWrap: false, whitespace: false, lineNumbers: true, tabSize: "auto", ...LOOKS });
   });
 });

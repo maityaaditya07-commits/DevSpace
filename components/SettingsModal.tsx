@@ -10,7 +10,7 @@ import ModelsSettings from "@/components/settings/ModelsSettings";
 import ConnectionsSettings from "@/components/settings/ConnectionsSettings";
 import ToolsSettings from "@/components/settings/ToolsSettings";
 import ComputerSettings from "@/components/settings/ComputerSettings";
-import { OFFLINE } from "@/lib/local/client";
+import { offline, serviceCommand } from "@/lib/local/client";
 import { detectOllamaModels, useConnections, useLocalClient } from "@/lib/settings";
 import type { RootInfo } from "@/local/protocol";
 import { writeUser } from "@/lib/store";
@@ -216,7 +216,7 @@ function LocalService() {
     setStatus("Checking…");
     setRoots(null);
     if (!client) return setStatus("Add the access token first.");
-    if (!(await client.health())) return setStatus(OFFLINE);
+    if (!(await client.health())) return setStatus(offline());
     try {
       setRoots(await client.roots());
       setStatus("Connected.");
@@ -228,7 +228,7 @@ function LocalService() {
     <section className="space-y-4">
       <h3 className="font-medium">DevSpace local service</h3>
       <p className="text-sm text-muted">
-        Lets Code open real project folders on this computer. Run <code className="rounded bg-surface px-1.5 py-0.5">npm run local</code> in the DevSpace folder and paste the token it prints.
+        Lets Code open real project folders on this computer. Run <code className="rounded bg-surface px-1.5 py-0.5">{serviceCommand()}</code> in the DevSpace folder and paste the token it prints.
         It only touches folders you approve, refuses credential files to the agent, and moves deleted files to a trash you can restore from.
       </p>
       <div className="space-y-1.5">

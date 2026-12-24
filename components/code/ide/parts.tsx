@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { displayPath } from "@/lib/code/folders";
 import { Icon } from "@/components/Icons";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import Modal from "@/components/Modal";
 import type { FileBackend, TabInfo } from "@/lib/code/editors";
 import { diffLines } from "@/lib/diff";
@@ -34,7 +35,7 @@ export function Splitter({ onDrag, vertical }: { onDrag: (delta: number) => void
 }
 
 export function Banner({ tone, children }: { tone: "warn" | "error"; children: React.ReactNode }) {
-  return <div role="alert" className={`flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 text-xs ${tone === "error" ? "text-red-500" : "bg-surface text-fg"}`}>{children}</div>;
+  return <div role="alert" className={`flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 text-xs ${tone === "error" ? "text-danger" : "bg-surface text-fg"}`}>{children}</div>;
 }
 
 export function Overlay({ children }: { children: React.ReactNode }) {
@@ -65,9 +66,9 @@ export function OpenEditors({ tabs, active, onOpen, onClose }: { tabs: TabInfo[]
   const [collapsed, setCollapsed] = useState(false);
   return (
     <div className="shrink-0">
-      <button onClick={() => setCollapsed((c) => !c)} className="flex h-[22px] w-full items-center gap-1 px-1 text-[11px] font-bold uppercase tracking-wide">
+      <button onClick={() => setCollapsed((c) => !c)} className="flex h-[22px] w-full items-center gap-1 px-1 text-[11px] font-semibold">
         <Icon name="chevronRight" className={`size-3.5 transition-transform ${collapsed ? "" : "rotate-90"}`} /> Open Editors
-        {tabs.some((t) => t.dirty) && <span className="ml-1 rounded-full bg-surface-2 px-1.5 text-[10px] font-normal normal-case">{tabs.filter((t) => t.dirty).length} unsaved</span>}
+        {tabs.some((t) => t.dirty) && <span className="ml-1 rounded-full bg-surface-2 px-1.5 text-[10px] font-normal">{tabs.filter((t) => t.dirty).length} unsaved</span>}
       </button>
       {!collapsed && (
         <ul className="max-h-40 overflow-y-auto pb-1">
@@ -97,7 +98,7 @@ export function CompareView({ backend, path, mine }: { backend: FileBackend; pat
     backend.read(path).then((f) => { if (live) setDisk(f.content ?? ""); }, (e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [backend, path]);
-  if (error) return <p className="border-b border-line px-3 py-1 text-xs text-red-500">{error}</p>;
+  if (error) return <p className="border-b border-line px-3 py-1 text-xs text-danger">{error}</p>;
   if (disk === null) return null;
   return (
     <div className="max-h-56 shrink-0 overflow-auto border-b border-line">
@@ -118,7 +119,7 @@ export function UnsavedDialog({ paths, onSave, onDiscard, onCancel }: { paths: s
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onDiscard} className="rounded-lg px-3 py-1.5 text-muted hover:text-fg">Don&apos;t Save</button>
           <button onClick={onCancel} className="rounded-lg border border-line px-3 py-1.5 hover:border-faint">Cancel</button>
-          <button autoFocus onClick={onSave} className="rounded-lg bg-nv px-3 py-1.5 font-medium text-black hover:bg-nv-hover">{one ? "Save" : "Save All"}</button>
+          <button autoFocus onClick={onSave} className="rounded-lg bg-nv px-3 py-1.5 font-medium text-on-nv hover:bg-nv-hover">{one ? "Save" : "Save All"}</button>
         </div>
       </div>
     </Modal>
@@ -128,6 +129,7 @@ export function UnsavedDialog({ paths, onSave, onDiscard, onCancel }: { paths: s
 /** Code sessions, inside the IDE (the app's history sidebar is hidden here). Switching asks about unsaved edits first. */
 export function Sessions({ current, guard, onOpenFolder }: { current: string; guard: (then: () => void) => void; onOpenFolder: () => void }) {
   const list = useWorkspaces();
+  const [pending, setPending] = useState<{ id: string; title: string } | null>(null);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex gap-1 px-2 pb-2">
@@ -139,47 +141,19 @@ export function Sessions({ current, guard, onOpenFolder }: { current: string; gu
           <li key={s.id} className="group relative">
             <button onClick={() => s.id !== current && guard(() => openWorkspace(s.id))} aria-current={s.id === current} className={`block h-[22px] w-full truncate pl-3 pr-8 text-left ${s.id === current ? "bg-surface-2 text-fg" : "text-muted hover:bg-surface"}`}>{s.title}</button>
             {s.id !== current && (
-              <button onClick={() => deleteWorkspace(s.id)} aria-label={`Delete session: ${s.title}`} className="absolute right-1 top-0.5 grid size-5 place-items-center rounded text-faint opacity-0 hover:text-fg group-hover:opacity-100"><Icon name="trash" className="size-3" /></button>
+              <button onClick={() => setPending(s)} aria-label={`Delete session: ${s.title}`} className="absolute right-1 top-0.5 grid size-5 place-items-center rounded text-faint opacity-0 hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"><Icon name="trash" className="size-3" /></button>
             )}
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-/** A file's changes against Git: staged (HEAD → staging area) or not (staging area → working folder). */
-export function GitDiff({ client, root, path, staged, onOpen, onClose }: { client: LocalClient; root: string; path: string; staged: boolean; onOpen: () => void; onClose: () => void }) {
-  const [sides, setSides] = useState<{ left: string; right: string } | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    const load = async () => {
-      const head = await client.gitShow(root, path, "HEAD");
-      const index = await client.gitShow(root, path, "index");
-      if (staged) return { left: head ?? "", right: index ?? "" };
-      let working = "";
-      try {
-        const f = await client.read(root, path);
-        working = f.binary ? "(binary file)" : (f.content ?? "");
-      } catch (e) {
-        if ((e as { status?: number }).status !== 404) throw e;
-      }
-      return { left: index ?? head ?? "", right: working };
-    };
-    load().then((s) => { if (live) setSides(s); }, (e: Error) => { if (live) setError(e.message); });
-    return () => { live = false; };
-  }, [client, root, path, staged]);
-  const lines = sides ? diffLines(sides.left, sides.right) : [];
-  return (
-    <div className="absolute inset-0 z-10 flex flex-col bg-bg">
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-3 text-xs">
-        <Icon name="diff" className="size-3.5 text-nv-text" />
-        <span className="min-w-0 flex-1 truncate">{path} <span className="text-faint">({staged ? "HEAD ↔ Staged" : "Staged ↔ Working Tree"})</span></span>
-        <button onClick={onOpen} className="rounded px-2 py-0.5 text-muted hover:bg-surface hover:text-fg">Open File</button>
-        <button onClick={onClose} aria-label="Close diff" className="grid size-6 place-items-center rounded text-muted hover:bg-surface hover:text-fg"><Icon name="x" className="size-3.5" /></button>
-      </div>
-      {error ? <p className="p-3 text-xs text-red-500">{error}</p> : !sides ? <p className="p-3 text-xs text-muted">Loading…</p> : lines.every((l) => l.t === " ") ? <p className="p-3 text-xs text-muted">No differences.</p> : <div className="min-h-0 flex-1 overflow-auto"><DiffView lines={lines} /></div>}
+      {pending && (
+        <ConfirmDialog
+          title="Delete session?"
+          message={<>Are you sure you want to delete <span className="font-medium text-fg">{pending.title}</span>? Its conversation, files and checkpoints in DevSpace will be removed. Folders you opened from your computer stay untouched. This can&apos;t be undone.</>}
+          onCancel={() => setPending(null)}
+          onConfirm={() => { deleteWorkspace(pending.id); setPending(null); }}
+        />
+      )}
     </div>
   );
 }
@@ -202,7 +176,7 @@ export function ActivityLog({ client, root }: { client: LocalClient; root: strin
     const t = setInterval(load, 4000);
     return () => { live = false; clearInterval(t); };
   }, [client, root]);
-  if (error) return <p className="px-3 py-1 text-xs text-red-500">{error}</p>;
+  if (error) return <p className="px-3 py-1 text-xs text-danger">{error}</p>;
   if (!entries) return <p className="px-3 py-1 text-xs text-muted">Loading…</p>;
   const detail = (e: Record<string, unknown>) => String(e.command ?? e.what ?? e.path ?? e.subject ?? (e.from && e.to ? `${String(e.from)} → ${String(e.to)}` : ""));
   return (
@@ -211,10 +185,10 @@ export function ActivityLog({ client, root }: { client: LocalClient; root: strin
       {entries.map((e, i) => (
         <li key={i} className="flex gap-3 px-3 py-0.5 hover:bg-surface">
           <span className="shrink-0 text-faint">{new Date(String(e.at)).toLocaleTimeString()}</span>
-          <span className={`w-24 shrink-0 ${e.op === "denied" ? "text-red-500" : e.actor === "agent" ? "text-nv-text" : "text-muted"}`}>{e.actor === "agent" ? "agent " : ""}{OPS[String(e.op)] ?? String(e.op)}</span>
+          <span className={`w-24 shrink-0 ${e.op === "denied" ? "text-danger" : e.actor === "agent" ? "text-nv-text" : "text-muted"}`}>{e.actor === "agent" ? "agent " : ""}{OPS[String(e.op)] ?? String(e.op)}</span>
           <span className="min-w-0 flex-1 truncate" title={detail(e)}>{detail(e)}</span>
           {typeof e.risk === "string" && <span className="shrink-0 text-faint">{e.risk}</span>}
-          {typeof e.status === "string" && <span className={`shrink-0 ${e.status === "done" ? "text-nv-text" : "text-red-500"}`}>{e.status}{typeof e.code === "number" ? ` ${e.code}` : ""}</span>}
+          {typeof e.status === "string" && <span className={`shrink-0 ${e.status === "done" ? "text-nv-text" : "text-danger"}`}>{e.status}{typeof e.code === "number" ? ` ${e.code}` : ""}</span>}
         </li>
       ))}
     </ul>

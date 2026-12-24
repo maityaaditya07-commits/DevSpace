@@ -59,7 +59,7 @@ export default function SandboxBar({ client, root, onNote, onDiscarded }: { clie
       {changes && (
         <ul className="mt-2 max-h-40 overflow-y-auto border-t border-line pt-2 font-mono text-xs">
           {changes.length === 0 && <li className="font-sans text-faint">No changes yet.</li>}
-          {changes.map((c) => <li key={c.path}><span className={c.change === "deleted" ? "text-danger" : c.change === "added" ? "text-nv-text" : "text-yellow-500"}>{c.change.padEnd(8)}</span> {c.path}</li>)}
+          {changes.map((c) => <li key={c.path}><span className={c.change === "deleted" ? "text-danger" : c.change === "added" ? "text-nv-text" : "text-warn"}>{c.change.padEnd(8)}</span> {c.path}</li>)}
         </ul>
       )}
     </div>

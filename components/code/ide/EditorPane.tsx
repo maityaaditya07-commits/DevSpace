@@ -89,11 +89,11 @@ export default function EditorPane({ editors, sink, snapshot, onCursor, onView, 
   }, [editors, sink]);
 
   // Editor settings: new tabs get them at creation; the visible one is updated now.
-  const { wordWrap, whitespace, lineNumbers, tabSize } = settings;
+  const { wordWrap, whitespace, lineNumbers, tabSize, stickyScroll, bracketColors, indentGuides } = settings;
   useLayoutEffect(() => {
-    setViewOptions({ wordWrap, whitespace, lineNumbers, tabSize });
+    setViewOptions({ wordWrap, whitespace, lineNumbers, tabSize, stickyScroll, bracketColors, indentGuides });
     if (view.current && shown.current) applyOptions(view.current);
-  }, [wordWrap, whitespace, lineNumbers, tabSize]);
+  }, [wordWrap, whitespace, lineNumbers, tabSize, stickyScroll, bracketColors, indentGuides]);
 
   // Show the active tab's state; remember the scroll position of the one we leave.
   useLayoutEffect(() => {
@@ -277,7 +277,7 @@ export function FindWidget({ view, replaceOpen, active, onClose }: { view: Edito
             {toggle("wholeWord", "ab", "Match Whole Word")}
             {toggle("regex", ".*", "Use Regular Expression")}
           </div>
-          <span className={`w-20 shrink-0 text-xs ${info.error || (text && !info.count) ? "text-red-500" : "text-muted"}`} title={info.error}>
+          <span className={`w-20 shrink-0 text-xs ${info.error || (text && !info.count) ? "text-danger" : "text-muted"}`} title={info.error}>
             {info.error ? "Invalid" : !text ? "" : info.count ? `${current + 1} of ${info.count}${info.count >= 5000 ? "+" : ""}` : "No results"}
           </span>
           <button onClick={() => step(-1)} disabled={!info.count} aria-label="Previous match" title="Previous Match (Shift+Enter)" className="grid size-5 place-items-center rounded text-muted hover:bg-surface-2 disabled:opacity-40"><Icon name="arrowUp" className="size-3.5" /></button>

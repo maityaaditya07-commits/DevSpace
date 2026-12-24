@@ -162,6 +162,22 @@ describe("branches and conflicts", () => {
     assert.equal((await st(dir)).operation, null);
   });
 
+  test("the files of a commit, and a file as it was then", async () => {
+    const dir = repo({}, false);
+    writeFileSync(path.join(dir, "a.txt"), "1\n");
+    await g.stage(dir, ["a.txt"]);
+    const one = await g.commit(dir, "one");
+    writeFileSync(path.join(dir, "a.txt"), "2\n");
+    writeFileSync(path.join(dir, "b c.txt"), "new\n");
+    await g.stage(dir, ["a.txt", "b c.txt"]);
+    const two = await g.commit(dir, "two");
+    assert.deepEqual(await g.commitFiles(dir, two.hash), [{ path: "a.txt", change: "M" }, { path: "b c.txt", change: "A" }]);
+    assert.deepEqual(await g.commitFiles(dir, one.hash), [{ path: "a.txt", change: "A" }]);
+    assert.deepEqual([await g.show(dir, "a.txt", `${two.hash}^`), await g.show(dir, "a.txt", two.hash), await g.show(dir, "a.txt", `${one.hash}^`)], ["1\n", "2\n", null]);
+    await assert.rejects(g.show(dir, "a.txt", "--output=x"), /Unknown version/);
+    await assert.rejects(g.commitFiles(dir, "HEAD; ls"), /Unknown commit/);
+  });
+
   test("file versions for diffs: HEAD and staged", async () => {
     const dir = repo({ "a.txt": "head\n" });
     write(dir, "a.txt", "staged\n");
@@ -209,5 +225,125 @@ describe("checkpoints", () => {
     assert.equal(sh(dir, "show", `refs/devspace/checkpoints/${r.before}:a.txt`), "agent broke it\n", "the state before restoring was saved");
     assert.deepEqual(await g.checkpointChanges(dir, cp.id), []);
     await assert.rejects(g.restoreCheckpoint(dir, "../../HEAD", async () => {}), fails("bad_request"));
+  });
+});
+
+describe("parts, tags and moving commits", () => {
+  const lines = (...x: string[]) => `${x.join("\n")}\n`;
+
+  test("one block or one line is staged; the rest waits", async () => {
+    const dir = repo({ "a.txt": lines("1", "2", "3", "4", "5", "6") });
+    write(dir, "a.txt", lines("one", "2", "3", "4", "five", "6", "seven"));
+    const { sideRows, blocksOf, takeRows, rowsAt } = await import("../lib/code/changes");
+    const { diffLines } = await import("../lib/diff");
+    const index = (await g.show(dir, "a.txt", "index"))!;
+    const rows = sideRows(diffLines(index, read(dir, "a.txt")));
+    const ids = blocksOf(rows);
+    assert.deepEqual([...new Set(ids)], [0, -1, 1, 2]);
+    await g.stageText(dir, "a.txt", takeRows(rows, (_, i) => ids[i] === 0), index);
+    assert.equal(sh(dir, "show", ":a.txt"), lines("one", "2", "3", "4", "5", "6"));
+    assert.equal(read(dir, "a.txt"), lines("one", "2", "3", "4", "five", "6", "seven"), "the file itself is untouched");
+    const f = (await st(dir)).files[0];
+    assert.deepEqual([f.staged, f.unstaged], [true, true]);
+    await assert.rejects(g.stageText(dir, "a.txt", "x", index), fails("changed"));
+    // by the lines of the newer text
+    assert.deepEqual([...rowsAt(rows, 5, 5)].map((i) => rows[i].right?.text), ["five"]);
+    assert.equal(rowsAt(rows, 2, 4).size, 0);
+    const gone = sideRows(diffLines("a\nb\nc", "a\nc"));
+    assert.deepEqual([...rowsAt(gone, 1, 1)].map((i) => gone[i].left?.text), ["b"]);
+  });
+
+  test("new files, other encodings and links are only staged whole; scripts stay executable", async () => {
+    const dir = repo({ "run.sh": "a\n" }, false);
+    sh(dir, "add", "-A");
+    sh(dir, "update-index", "--chmod=+x", "run.sh");
+    sh(dir, "commit", "-qm", "init");
+    await g.stageText(dir, "run.sh", "b\n", "a\n");
+    assert.match(sh(dir, "ls-files", "-s", "run.sh"), /^100755/);
+    write(dir, "new.txt", "x");
+    await assert.rejects(g.stageText(dir, "new.txt", "x", null), fails("bad_request"));
+    await assert.rejects(g.stageText(dir, "run.sh", "caf\uFFFD", "b\n"), fails("not_text"));
+  });
+
+  test("a folder inside a larger repository", async () => {
+    const dir = repo({ "app/a.txt": "1\n" });
+    await g.stageText(path.join(dir, "app"), "a.txt", "2\n", "1\n");
+    assert.equal(sh(dir, "show", ":app/a.txt"), "2\n");
+  });
+
+  test("tags", async () => {
+    const dir = repo();
+    const head = sh(dir, "rev-parse", "HEAD").trim();
+    await g.createTag(dir, "v1.0.0", "HEAD", "First\n\nmore");
+    await g.createTag(dir, "plain", head);
+    const list = (await g.tags(dir)).sort((a, b) => a.name.localeCompare(b.name));
+    assert.deepEqual(list.map((t) => [t.name, t.message, head.startsWith(t.commit)]), [["plain", "", true], ["v1.0.0", "First", true]]);
+    for (const bad of ["", "-d", "a b", "x..y"]) await assert.rejects(g.createTag(dir, bad), fails("bad_request"));
+    await assert.rejects(g.createTag(dir, "ok", "nowhere"), fails("not_found"));
+    await assert.rejects(g.createTag(dir, "plain"), fails("git"));
+    await g.deleteTag(dir, "plain");
+    assert.deepEqual((await g.tags(dir)).map((t) => t.name), ["v1.0.0"]);
+  });
+
+  const forked = () => {
+    const dir = repo({ "a.txt": "base\n" });
+    sh(dir, "switch", "-qc", "side");
+    write(dir, "a.txt", "side\n");
+    sh(dir, "commit", "-qam", "side work");
+    sh(dir, "switch", "-q", "main");
+    write(dir, "b.txt", "b\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-qm", "main work");
+    return dir;
+  };
+
+  test("merge, rebase, cherry-pick and revert", async () => {
+    let dir = forked();
+    assert.equal((await g.operate(dir, "merge", "start", "side")).conflicts, false);
+    assert.equal(sh(dir, "log", "-1", "--format=%s").trim(), "Merge branch 'side'");
+    dir = forked();
+    const side = sh(dir, "rev-parse", "side").trim();
+    await g.operate(dir, "cherry-pick", "start", side);
+    assert.equal(read(dir, "a.txt"), "side\n");
+    await g.operate(dir, "revert", "start", "HEAD");
+    assert.equal(read(dir, "a.txt"), "base\n");
+    dir = forked();
+    sh(dir, "switch", "-q", "side");
+    await g.operate(dir, "rebase", "start", "main");
+    assert.deepEqual(sh(dir, "log", "--format=%s").trim().split("\n"), ["side work", "main work", "init"]);
+    await assert.rejects(g.operate(dir, "merge", "start", "--abort"), fails("bad_request"));
+    await assert.rejects(g.operate(dir, "merge", "start", "nowhere"), fails("not_found"));
+  });
+
+  test("conflicts wait for you: stop puts everything back, continue finishes", async () => {
+    const dir = forked();
+    write(dir, "a.txt", "main\n");
+    sh(dir, "commit", "-qam", "clash");
+    const before = sh(dir, "rev-parse", "HEAD");
+    assert.equal((await g.operate(dir, "merge", "start", "side")).conflicts, true);
+    assert.equal((await st(dir)).operation, "merge");
+    await g.operate(dir, "merge", "abort");
+    assert.deepEqual([sh(dir, "rev-parse", "HEAD"), read(dir, "a.txt"), (await st(dir)).operation], [before, "main\n", null]);
+    sh(dir, "switch", "-q", "side");
+    assert.equal((await g.operate(dir, "rebase", "start", "main")).conflicts, true);
+    write(dir, "a.txt", "both\n");
+    await g.stage(dir, ["a.txt"]);
+    assert.equal((await g.operate(dir, "rebase", "continue")).conflicts, false);
+    assert.deepEqual([sh(dir, "log", "-1", "--format=%s").trim(), read(dir, "a.txt"), (await st(dir)).operation], ["side work", "both\n", null]);
+    write(dir, "a.txt", "unsaved\n");
+    await assert.rejects(g.operate(dir, "rebase", "start", "main~1"), fails("git"));
+    assert.equal(read(dir, "a.txt"), "unsaved\n");
+  });
+
+  test("a file's commits follow it through a rename", async () => {
+    const dir = repo({ "old.txt": lines("a", "b", "c", "d") });
+    sh(dir, "mv", "old.txt", "new.txt");
+    sh(dir, "commit", "-qm", "rename");
+    write(dir, "new.txt", lines("a", "b", "c", "D"));
+    write(dir, "other.txt", "x");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-qm", "edit");
+    assert.deepEqual((await g.fileLog(dir, "new.txt")).map((c) => [c.subject, c.path, c.before]), [["edit", "new.txt", "new.txt"], ["rename", "new.txt", "old.txt"], ["init", "old.txt", null]]);
+    assert.deepEqual(await g.fileLog(dir, "nothing.txt"), []);
   });
 });

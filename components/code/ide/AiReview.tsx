@@ -24,7 +24,7 @@ export default function AiReview({ review, onAccept, onDiscard, onStop }: { revi
         <button onClick={onDiscard} aria-label="Discard suggestion" className="grid size-6 place-items-center rounded text-muted hover:bg-surface hover:text-fg"><Icon name="x" className="size-3.5" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {review.error && <p className="px-3 py-2 text-xs text-red-500">{review.error}</p>}
+        {review.error && <p className="px-3 py-2 text-xs text-danger">{review.error}</p>}
         {parsed.code === null && !review.error && <p className="px-3 py-2 text-xs text-muted">{review.done ? "The model didn't return code. Try again or pick another model." : "Waiting for the model…"}</p>}
         {unchanged && <p className="px-3 py-2 text-xs text-muted">The model suggests no changes.</p>}
         {parsed.code !== null && !unchanged && <DiffView lines={lines} />}
@@ -37,7 +37,7 @@ export default function AiReview({ review, onAccept, onDiscard, onStop }: { revi
       <div className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-1.5 text-xs">
         <span className="min-w-0 flex-1 text-faint">Check the change before accepting. You can undo it with {typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘Z" : "Ctrl+Z"}.</span>
         <button onClick={onDiscard} className="rounded border border-line px-2.5 py-1 hover:border-faint">Discard</button>
-        <button disabled={!parsed.complete || parsed.code === null || unchanged} onClick={() => parsed.code !== null && onAccept(parsed.code)} className="rounded bg-nv px-2.5 py-1 font-medium text-black disabled:opacity-40">Accept</button>
+        <button disabled={!parsed.complete || parsed.code === null || unchanged} onClick={() => parsed.code !== null && onAccept(parsed.code)} className="rounded bg-nv px-2.5 py-1 font-medium text-on-nv disabled:opacity-40">Accept</button>
       </div>
     </div>
   );

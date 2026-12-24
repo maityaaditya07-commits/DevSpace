@@ -1,6 +1,7 @@
 "use client";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/Icons";
+import FileIcon from "./FileIcon";
 import { useContextMenu } from "./ContextMenu";
 import { copyName, moveTarget, pasteTarget, type TreeBackend } from "@/lib/code/tree";
 import type { Entry } from "@/local/protocol";
@@ -28,7 +29,6 @@ type UndoState =
 
 type ClipItem = { path: string; kind: Entry["kind"] };
 
-const BADGE: Record<string, string> = { js: "JS", mjs: "JS", cjs: "JS", jsx: "JSX", ts: "TS", mts: "TS", tsx: "TSX", html: "<>", css: "#", scss: "#", json: "{}", md: "M↓", py: "PY", sh: "$", yml: "Y", yaml: "Y" };
 const POLL_MS = 4000;
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
@@ -457,7 +457,7 @@ function FileTree({ tree, title, active, dirty, decor, onOpen, onRenamed, onDele
                     {e.kind === "dir" ? (
                       <Icon name="chevronRight" className={`size-3.5 shrink-0 transition-transform ${open.has(e.path) ? "rotate-90" : ""}`} />
                     ) : (
-                      <span className="w-[22px] shrink-0 pl-0.5 text-center text-[9px] font-bold text-nv-text">{BADGE[e.name.split(".").pop()?.toLowerCase() ?? ""] ?? "·"}</span>
+                      <FileIcon path={e.name} />
                     )}
                     <span className={`truncate ${decor?.get(e.path) ? decorationTone(decor.get(e.path)!) : dirty.has(e.path) ? "text-fg" : ""}`}>{e.name}</span>
                     {dirty.has(e.path) && <span className="ml-auto size-2 shrink-0 rounded-full bg-fg" aria-label="unsaved" />}
@@ -497,7 +497,7 @@ function FileTree({ tree, title, active, dirty, decor, onOpen, onRenamed, onDele
     >
       {menu.element}
       <div className="group flex h-[22px] items-center pr-1">
-        <button onClick={() => setCollapsed((c) => !c)} className="flex min-w-0 flex-1 items-center gap-1 px-1 text-[11px] font-bold uppercase tracking-wide">
+        <button onClick={() => setCollapsed((c) => !c)} className="flex min-w-0 flex-1 items-center gap-1 px-1 text-[11px] font-semibold">
           <Icon name="chevronRight" className={`size-3.5 shrink-0 transition-transform ${collapsed ? "" : "rotate-90"}`} />
           <span className="truncate">{title}</span>
         </button>
@@ -516,7 +516,7 @@ function FileTree({ tree, title, active, dirty, decor, onOpen, onRenamed, onDele
             <div role="alertdialog" className="mx-2 mb-2 rounded-md border border-line bg-surface p-2 text-xs">
               <p>{confirm.length === 1 ? `Delete ${confirm[0].path}${confirm[0].kind === "dir" ? " and everything in it" : ""}?` : `Delete ${confirm.length} selected items?`}</p>
               <div className="mt-2 flex gap-2">
-                <button autoFocus onClick={() => void removeMany(confirm)} className="rounded bg-nv px-2 py-0.5 text-black">Move to Trash</button>
+                <button autoFocus onClick={() => void removeMany(confirm)} className="rounded bg-nv px-2 py-0.5 text-on-nv">Move to Trash</button>
                 <button onClick={() => setConfirm(null)} className="rounded px-2 py-0.5 text-muted hover:text-fg">Cancel</button>
               </div>
             </div>
@@ -528,7 +528,7 @@ function FileTree({ tree, title, active, dirty, decor, onOpen, onRenamed, onDele
             </p>
           )}
           <nav aria-label={`Files in ${title}`} className={stacked ? "pb-2" : "min-h-0 flex-1 overflow-y-auto pb-2"}>
-            {error ? <p className="px-3 text-xs text-red-500">{error}</p> : <ul>{rows("", 0)}</ul>}
+            {error ? <p className="px-3 text-xs text-danger">{error}</p> : <ul>{rows("", 0)}</ul>}
           </nav>
         </>
       )}

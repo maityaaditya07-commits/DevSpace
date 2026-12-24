@@ -12,6 +12,7 @@ export const DEFAULT_BINDINGS: Record<string, string | { mac: string; pc: string
   quickOpen: "mod+p",
   palette: "mod+shift+p",
   goto: "ctrl+g",
+  symbols: "mod+shift+o",
   find: "mod+f",
   replace: { mac: "mod+alt+f", pc: "ctrl+h" },
   searchFiles: "mod+shift+f",
@@ -23,12 +24,33 @@ export const DEFAULT_BINDINGS: Record<string, string | { mac: string; pc: string
   terminal: "ctrl+`",
   format: "shift+alt+f",
   agent: { mac: "ctrl+mod+i", pc: "ctrl+alt+i" },
+  lspDefinition: "f12",
+  lspReferences: "shift+f12",
+  peekDefinition: "alt+f12",
+  implementation: "mod+f12",
+  nextProblem: "f8",
+  prevProblem: "shift+f8",
+  lspRename: "f2",
+  organizeImports: "shift+alt+o",
+  quickFix: "mod+.",
+  signature: "mod+shift+space",
+  expand: { mac: "ctrl+shift+mod+arrowright", pc: "shift+alt+arrowright" },
+  shrink: { mac: "ctrl+shift+mod+arrowleft", pc: "shift+alt+arrowleft" },
+  joinLines: { mac: "ctrl+j", pc: "" },
+  goBack: { mac: "ctrl+-", pc: "alt+arrowleft" },
+  goForward: { mac: "ctrl+shift+-", pc: "alt+arrowright" },
   close: { mac: "ctrl+w", pc: "alt+w" },
+  reopen: { mac: "ctrl+shift+t", pc: "alt+shift+t" }, // the browser keeps Cmd/Ctrl+Shift+T
+  pin: "mod+k shift+enter",
   next: "ctrl+pagedown",
   prev: "ctrl+pageup",
   "ai-suggest": "alt+\\",
+  buildTask: "mod+shift+b",
+  filePreview: "mod+shift+v",
+  filePreviewSide: "mod+k v",
   zen: "mod+k z",
   editorSettings: "mod+,",
+  themes: "mod+k mod+t",
   keyboardShortcuts: "mod+k mod+s",
   fontBigger: "mod+=",
   fontSmaller: "mod+-",
@@ -78,6 +100,7 @@ export function eventKey(e: Pick<KeyboardEvent, "key" | "code">): string {
   if (e.code === "Comma") return ",";
   if (e.code === "Period") return ".";
   if (e.code === "Slash") return "/";
+  if (e.key === " " || e.code === "Space") return "space";
   return e.key.toLowerCase();
 }
 
@@ -103,7 +126,7 @@ export function recordEvent(e: KeyEvent, mac: boolean): string | null {
 }
 
 const MAC_SYMBOL: Record<string, string> = { mod: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" };
-const KEY_LABEL: Record<string, string> = { pagedown: "PageDown", pageup: "PageUp", escape: "Esc", enter: "Enter", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", " ": "Space", "\\": "\\" };
+const KEY_LABEL: Record<string, string> = { pagedown: "PageDown", pageup: "PageUp", escape: "Esc", enter: "Enter", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", space: "Space", "\\": "\\" };
 
 /** "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere; chords separated by a space. */
 export function formatKeys(text: string, mac: boolean): string {

@@ -20,6 +20,7 @@
   --nv-text: #84c414;
   --on-nv: #0d1203;
   --danger: #f0716f;
+  --warn: #e2b340;
   --danger-fill: #c93a3a;
   --on-danger: #fff;
   --scrim: rgba(4, 5, 4, 0.62);
@@ -55,6 +56,7 @@
   --faint: #696d65;
   --nv-text: #3d6200;
   --danger: #b42323;
+  --warn: #7d5600;
   --danger-fill: #b42323;
   --scrim: rgba(23, 27, 20, 0.32);
   --code-bg: #f5f5f3;
@@ -93,6 +95,7 @@
   --color-nv-hover: var(--nv-hover);
   --color-on-nv: var(--on-nv);
   --color-danger: var(--danger);
+  --color-warn: var(--warn);
   --color-danger-fill: var(--danger-fill);
   --color-on-danger: var(--on-danger);
   --color-scrim: var(--scrim);
@@ -158,7 +161,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .panel-in { animation: panel 0.3s var(--ease) both; }
 /* The IDE opening over the agent view. */
 @keyframes ide-in { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
-.ide-in { animation: ide-in 0.3s var(--ease) both; transform-origin: 50% 0; }
+/* "backwards", not "both": a finished transform would otherwise trap the editor's fixed tooltips inside. */
+.ide-in { animation: ide-in 0.3s var(--ease) backwards; transform-origin: 50% 0; }
 /* The composer's slide from center to bottom (the space under it closes). */
 .slide-space { --slide-grow: 1; transition: flex-grow 0.45s var(--ease); }
 /* On phones the greeting needs most of the height: the space under the composer gives way. */
@@ -232,3 +236,16 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 .diff-add { background: var(--diff-add-bg); color: var(--diff-add); }
 .diff-del { background: var(--diff-del-bg); color: var(--diff-del); }
+
+/* Behind pictures in the IDE, so transparent parts show. */
+.checker {
+  background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px;
+}
+
+/* Find in the terminal. */
+::highlight(term-find) {
+  background-color: rgba(250, 200, 40, 0.3);
+}
+::highlight(term-find-now) {
+  background-color: rgba(250, 160, 20, 0.7);
+}

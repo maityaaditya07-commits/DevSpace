@@ -3,10 +3,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import DiffView from "../DiffView";
 import { Icon } from "@/components/Icons";
 import { displayPath, splitKey } from "@/lib/code/folders";
-import { queryRegex, type FindQuery } from "@/lib/code/text";
+import { queryRegex, replacementFor, type FindQuery } from "@/lib/code/text";
 import { diffLines } from "@/lib/diff";
 
-export type SearchFn = (pattern: string, opts: { caseSensitive: boolean; path: string }) => Promise<{ hits: string[]; truncated: boolean }>;
+export type SearchFn = (pattern: string, opts: { caseSensitive: boolean; include: string; exclude: string }) => Promise<{ hits: string[]; truncated: boolean }>;
 export type ReplaceChange = { path: string; before: string; after: string; count: number };
 type Hit = { path: string; line: number; text: string };
 
@@ -20,6 +20,7 @@ export default function SearchView({ search, readFile, onReplaceAll, onOpen, foc
 }) {
   const [q, setQ] = useState<FindQuery>({ text: "" });
   const [include, setInclude] = useState("");
+  const [exclude, setExclude] = useState("");
   const [showReplace, setShowReplace] = useState(false);
   const [replaceText, setReplaceText] = useState("");
   const [result, setResult] = useState<{ hits: Hit[]; truncated: boolean; error?: string } | null>(null);
@@ -34,7 +35,7 @@ export default function SearchView({ search, readFile, onReplaceAll, onOpen, foc
     input.current?.select();
   }, [focusSeq]);
 
-  const runSearch = useMemo(() => ({ q, include }), [q, include]);
+  const runSearch = useMemo(() => ({ q, include, exclude }), [q, include, exclude]);
   const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
@@ -48,7 +49,7 @@ export default function SearchView({ search, readFile, onReplaceAll, onOpen, foc
       }
       setBusy(true);
       try {
-        const r = await search(re.source, { caseSensitive: !!runSearch.q.caseSensitive, path: runSearch.include.trim().replace(/^\.?\/*|\/+$/g, "") });
+        const r = await search(re.source, { caseSensitive: !!runSearch.q.caseSensitive, include: runSearch.include, exclude: runSearch.exclude });
         const hits = r.hits.map((h) => {
           const m = /^(.*?):(\d+): (.*)$/.exec(h);
           return m ? { path: m[1], line: Number(m[2]), text: m[3] } : { path: h, line: 1, text: "" };
@@ -80,7 +81,7 @@ export default function SearchView({ search, readFile, onReplaceAll, onOpen, foc
         const before = await readFile(path);
         if (before === null) continue;
         let count = 0;
-        const after = before.replace(globalRe, (m) => { count++; return replaceText.replace(/\$&/g, m); });
+        const after = before.replace(globalRe, (m) => { count++; return replacementFor(m, q, replaceText); });
         if (count > 0 && after !== before) changes.push({ path, before, after, count });
       }
       if (changes.length) setPreview(changes);
@@ -134,9 +135,10 @@ export default function SearchView({ search, readFile, onReplaceAll, onOpen, foc
             </button>
           </div>
         )}
-        <input value={include} onChange={(e) => setInclude(e.target.value)} placeholder="folder to include (e.g. src)" aria-label="Folder to include" className="h-6 w-full rounded border border-line bg-bg px-2 text-xs outline-none focus:border-nv" />
+        <input value={include} onChange={(e) => setInclude(e.target.value)} placeholder="Files to include, e.g. src, *.ts" aria-label="Files to include" className="h-6 w-full rounded border border-line bg-bg px-2 text-xs outline-none focus:border-nv" />
+        <input value={exclude} onChange={(e) => setExclude(e.target.value)} placeholder="Files to exclude, e.g. *.test.ts, dist" aria-label="Files to exclude" className="h-6 w-full rounded border border-line bg-bg px-2 text-xs outline-none focus:border-nv" />
         {result && (
-          <p className={`text-xs ${result.error ? "text-red-500" : "text-muted"}`}>
+          <p className={`text-xs ${result.error ? "text-danger" : "text-muted"}`}>
             {result.error ?? (busy ? "Searching…" : `${result.hits.length}${result.truncated ? "+" : ""} result${result.hits.length === 1 ? "" : "s"} in ${groups.length} file${groups.length === 1 ? "" : "s"}${result.truncated ? " (refine the search to see all)" : ""}`)}
           </p>
         )}
@@ -196,7 +198,7 @@ export default function SearchView({ search, readFile, onReplaceAll, onOpen, foc
             </div>
             <div className="flex justify-end gap-2 border-t border-line px-4 py-2.5">
               <button onClick={() => setPreview(null)} disabled={applying} className="h-8 rounded-md border border-line px-3 text-xs text-muted hover:text-fg disabled:opacity-40">Cancel</button>
-              <button onClick={() => void confirmReplaceAll()} disabled={applying} className="h-8 rounded-md bg-nv px-3 text-xs font-medium text-black disabled:opacity-40">
+              <button onClick={() => void confirmReplaceAll()} disabled={applying} className="h-8 rounded-md bg-nv px-3 text-xs font-medium text-on-nv disabled:opacity-40">
                 {applying ? "Applying…" : `Replace in ${preview.length} file${preview.length === 1 ? "" : "s"}`}
               </button>
             </div>
@@ -214,7 +216,7 @@ function Highlighted({ text, re }: { text: string; re: RegExp | null }) {
   const g = new RegExp(re.source, re.flags);
   for (let m = g.exec(text); m && parts.length < 40; m = g.exec(text)) {
     if (!m[0]) { g.lastIndex++; continue; }
-    parts.push(text.slice(last, m.index), <mark key={m.index} className="rounded-sm bg-yellow-500/30 text-fg">{m[0]}</mark>);
+    parts.push(text.slice(last, m.index), <mark key={m.index} className="rounded-sm bg-warn/30 text-fg">{m[0]}</mark>);
     last = m.index + m[0].length;
   }
   parts.push(text.slice(last));

@@ -29,6 +29,26 @@ export function gitAdd(g: Git, files: Files): Git {
   return { ...g, index: { ...files } };
 }
 
+const withPath = (files: Files, path: string, content: string | undefined): Files => {
+  const next = { ...files };
+  if (content === undefined) delete next[path];
+  else next[path] = content;
+  return next;
+};
+
+/** Stages one file as it is now (a deleted file is staged as deleted). */
+export const gitStage = (g: Git, files: Files, path: string): Git => ({ ...g, index: withPath(g.index ?? head(g), path, files[path]) });
+
+/** Takes one file out of the staged changes. */
+export function gitUnstage(g: Git, path: string): Git {
+  if (!g.index) return g;
+  const index = withPath(g.index, path, head(g)[path]);
+  return { ...g, index: compare(head(g), index).length ? index : null };
+}
+
+/** The files with one file put back to its staged version, or the last commit's. A new file is removed. */
+export const gitDiscard = (g: Git, files: Files, path: string): Files => withPath(files, path, (g.index ?? head(g))[path]);
+
 export function gitCommit(g: Git, files: Files, message: string, all = false): { git: Git; out: string } {
   const snapshot = all ? files : g.index;
   if (!snapshot) return { git: g, out: "nothing added to commit (use git add . first)" };

@@ -50,6 +50,7 @@ const BY_EXT: Record<string, LanguageId> = {
   html: "html", htm: "html", xhtml: "html", vue: "html", svelte: "html", astro: "html",
   svg: "xml", xml: "xml", plist: "xml",
   css: "css", scss: "scss", sass: "scss", less: "scss",
+  "code-workspace": "json", "code-snippets": "json",
   json: "json", jsonc: "json", json5: "json", webmanifest: "json", map: "json",
   md: "markdown", markdown: "markdown", mdx: "markdown",
   py: "python", pyw: "python", pyi: "python",
@@ -147,4 +148,28 @@ export function textHash(text: string): string {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return `${(h >>> 0).toString(36)}:${text.length}`;
+}
+
+/** What a file should look like when it is saved, by your settings. Line endings are kept; Markdown keeps its meaningful spaces. */
+export function tidyForSave(text: string, language: LanguageId, o: { trimOnSave: boolean; finalNewline: boolean }): string {
+  let out = text;
+  if (o.trimOnSave && language !== "markdown") out = out.replace(/[ \t]+(?=\r?\n|$)/g, "");
+  if (o.finalNewline && out && !out.endsWith("\n")) out += detectEol(out) === "CRLF" ? "\r\n" : "\n";
+  return out;
+}
+
+// ---------------------------------------------------------------- which files a search covers
+
+/** One part of a comma-separated list such as "src/**, *.ts": a glob, a file name or a folder. */
+function globRegex(glob: string): RegExp {
+  const g = glob.replace(/^\.?\//, "").replace(/\/$/, "");
+  const source = g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/|\*\*|\*|\?/g, (m) => (m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : "[^/]"));
+  return new RegExp(`${g.includes("/") ? "^" : "(?:^|/)"}${source}(?:/.*)?$`, "i");
+}
+const splitGlobs = (list: string) => list.split(",").map((s) => s.trim()).filter(Boolean);
+
+/** Whether a search should look at this path, given the include and exclude boxes ("" = no limit). */
+export function inScope(path: string, include: string, exclude: string): boolean {
+  const inc = splitGlobs(include);
+  return (!inc.length || inc.some((g) => globRegex(g).test(path))) && !splitGlobs(exclude).some((g) => globRegex(g).test(path));
 }

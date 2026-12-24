@@ -11,17 +11,19 @@ import { codeSystem, instructionFile, parseReply, PERMISSION_MODES, type Change,
 import { browserHost, canContinue, continuationMessage, MAX_ROUNDS, runCodeTurn, type CodeHost, type Progress } from "@/lib/code/engine";
 import { applyLocal, applyMultiLocal, localFs, multiCodeFs, projectOverview } from "@/lib/code/fs";
 import { excluded, excludeFs, inspectedFiles, inspectedNote, projectBrief } from "@/lib/code/project";
-import { agentWrote, changesSince, EMPTY_STORE, HEARTBEAT_MS, journal, planRewind, runIsStale, settleInterrupted, snapshot, keepSnapshots, userEdited, type FileDiff } from "@/lib/code/history";
+import { agentWrote, changesSince, compareFiles, EMPTY_STORE, HEARTBEAT_MS, journal, planRewind, runIsStale, settleInterrupted, snapshot, keepSnapshots, userEdited, type FileDiff } from "@/lib/code/history";
 
 const PHASE_LABEL: Record<Progress["phase"], string> = { thinking: "Thinking", reading: "Reading", editing: "Editing", running: "Running", testing: "Running tests", checking: "Checking the changes" };
-import { OFFLINE, type ExecResult } from "@/lib/local/client";
-import { NO_GIT } from "@/lib/git";
+import { offline, type ExecResult } from "@/lib/local/client";
+import { head, NO_GIT } from "@/lib/git";
 import { PROFILES } from "@/local/policy";
 import type { RootInfo } from "@/local/protocol";
 import type { ShellResult } from "@/lib/shell";
 import type { ModelPort } from "@/lib/engine/types";
 import type { Files } from "@/lib/files";
 import { checkSyntax, runShell } from "@/lib/shell";
+import { useAvailability } from "@/lib/availability";
+import { useServerInfo } from "@/lib/server-info";
 import { missingConnection, useConnections, useLocalClient, useModelChoice, useModels } from "@/lib/settings";
 import { readUser, setUserString, userKey, useUserString } from "@/lib/store";
 import { useRouter } from "@/lib/router";
@@ -185,7 +187,7 @@ function CodeBody() {
   const [focusFile, setFocusFile] = useState<string | null>(null);
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [rev, setRev] = useState(0); // bump to re-read file names after files change
-  const [request, setRequest] = useState<{ path: string; seq: number } | null>(null);
+  const [request, setRequest] = useState<{ path: string; line?: number; seq: number } | null>(null);
   const [termCmd, setTermCmd] = useState<{ cmd: string; seq: number } | null>(null); // ask the IDE to open a file
   const [term, setTerm] = useState<TermLine[]>([]);
   const [cwd, setCwd] = useState("");
@@ -206,9 +208,15 @@ function CodeBody() {
   const paths = local ? localPaths : memoryPaths;
   const active = local ? openFile : openFile && openFile in files ? openFile : (paths[0] ?? null);
   // The side preview opens by itself once a browser session has an index.html; closing it holds for that session.
+  const wsGit = ws?.git;
+  const gitBase = useMemo(() => {
+    if (local || !wsGit) return null;
+    const base = wsGit.init ? (wsGit.index ?? head(wsGit)) : null;
+    return (path: string) => (base ? (base[path] ?? "") : null); // a new file: every line is new
+  }, [local, wsGit]);
   const canPreview = !local && "index.html" in files;
   const sidePreview = canPreview && !!activeId && previewHiddenFor !== activeId;
-  const localProblem = local && !client ? `This session is the folder ${local.path}. ${OFFLINE}` : "";
+  const localProblem = local && !client ? `This session is the folder ${local.path}. ${offline()}` : "";
   const [rootInfo, setRootInfo] = useState<RootInfo | null>(null);
   const [sandboxAsk, setSandboxAsk] = useState(false);
   useEffect(() => {
@@ -266,11 +274,21 @@ function CodeBody() {
 
   const setMode = (m: PermissionMode) => setUserString("code:mode", m);
   const setIde = (on: boolean) => setUserString("code:ide", on ? "1" : "0");
-
-  const showFile = (path: string) => {
-    setIde(true);
-    setRequest({ path, seq: Date.now() });
+  // Leaving goes through the IDE while it is open, so unsaved edits are asked about first.
+  const leaveIde = useRef<(() => void) | null>(null);
+  const exitReady = useCallback((exit: (() => void) | null) => { leaveIde.current = exit; }, []);
+  const exitIde = useCallback(() => setUserString("code:ide", "0"), []);
+  /** Opens the IDE, or leaves it. Without a session there is nothing to show, so a blank one is created first. */
+  const openIde = () => {
+    if (ide && leaveIde.current) return leaveIde.current();
+    if (!ide && !ws) createWorkspace("Untitled");
+    setIde(!ide);
   };
+
+  const showFile = useCallback((path: string, line?: number) => {
+    setUserString("code:ide", "1");
+    setRequest({ path, line, seq: Date.now() });
+  }, []);
   const setIdeLayout = (patch: Record<string, unknown>) => {
     setUserString("code:ide-layout", JSON.stringify({ ...readUser<Record<string, unknown>>("code:ide-layout", {}), ...patch }));
     setIde(true);
@@ -283,7 +301,7 @@ function CodeBody() {
     const target = targetWs?.local;
     const extras = targetWs?.folders ?? [];
     if (target && verdict === "accepted") {
-      if (!client) return setError(OFFLINE);
+      if (!client) return setError(offline());
       void (async () => {
         const applied: Change[] = [];
         for (const c of changes) {
@@ -328,17 +346,22 @@ function CodeBody() {
   // Editor help wants low latency: your choice, else the fastest connected model, else the chat model.
   const models = useModels();
   const assistChoice = useUserString("code:assist-model");
+  const availability = useAvailability(conn, useServerInfo(), models.some((m) => m.provider === "ollama"));
   const assist = useMemo(() => {
     const usable = models.filter((m) => !missingConnection(m, conn));
     const picked = findModel(usable, assistChoice) ?? router.route("light").primary ?? FAST_MODELS.map((id) => usable.find((m) => m.id === id)).find(Boolean) ?? null;
     if (!picked) return null;
     return {
+      model: picked,
       label: picked.label,
       stream: (messages: ApiMsg[], signal: AbortSignal) => streamChat({ model: picked, messages, conn, signal }),
       choices: usable.map((m) => ({ id: pickId(m), label: m.label, current: pickId(m) === pickId(picked) })),
       choose: (id: string) => setUserString("code:assist-model", id),
     };
   }, [models, conn, assistChoice, router]);
+  // Said in the status bar instead of naming a model that can't answer.
+  const assistState = assist ? availability(assist.model) : null;
+  const assistDown = assistState?.state === "down" ? assistState.reason ?? "It isn't answering right now." : null;
 
   /** One agent turn through the engine. text === null continues an interrupted or reviewed turn. */
   async function runTurn(text: string | null, turnMode: PermissionMode = mode) {
@@ -347,7 +370,7 @@ function CodeBody() {
       return;
     }
     if (missing) return;
-    if (localProblem) return setError(OFFLINE);
+    if (localProblem) return setError(offline());
     let id = activeId && readWorkspace(activeId) ? activeId : null;
     if (text !== null) {
       // Keys and tokens never go to the model or into the session, even when pasted into a prompt.
@@ -533,7 +556,7 @@ function CodeBody() {
     const problems: string[] = [];
     let undone = 0;
     if (w.local) {
-      if (!client) return setError(OFFLINE);
+      if (!client) return setError(offline());
       const undo = w.msgs.flatMap((m, i) => (i > index && m.changes ? m.changes.filter((c) => w.decisions[`${i}:${c.path}`] === "accepted").map((c) => ({ c, i })) : [])).reverse();
       for (const { c } of undo) {
         if (c.before === undefined) { problems.push(`${c.path} (no earlier version recorded)`); continue; }
@@ -616,7 +639,7 @@ function CodeBody() {
   async function slash(name: string, arg: string) {
     switch (name) {
       case "/plan": setMode("plan"); return setNote("Plan mode on. The agent will propose a plan and change nothing until you approve it.");
-      case "/ide": return setIde(!ide);
+      case "/ide": return openIde();
       case "/review": return void runTurn("Review the code in this project for bugs, security issues, performance problems and code quality. List findings by severity with file names. Do not change any files.");
       case "/debug": return void runTurn(`Debug this and fix it: ${arg || "find and fix the most likely bugs in the project"}`);
       case "/test": return void runTurn("Write tests for this project as plain JavaScript files that run with node (for example test.js), then run them with <run>node test.js</run> and fix any failures.");
@@ -745,7 +768,7 @@ function CodeBody() {
         onMode={local ? chooseMode : (m) => setMode(m as PermissionMode)}
         modes={local ? localModes : undefined}
         paths={paths}
-        focusFile={focusFile}
+        focusFile={focusFile ?? (ide ? active : null)}
         onFocusFile={setFocusFile}
         placeholder={mode === "plan" ? "Describe what you want planned…" : "Ask DevSpace Code…"}
         onUpload={local ? undefined : (list) => void upload(list)}
@@ -863,12 +886,6 @@ function CodeBody() {
       </aside>
     </div>
   ) : main;
-  /** Opens the IDE. Without a session there is nothing to show, so a blank one is created first. */
-  const openIde = () => {
-    if (!ide && !ws) createWorkspace("Untitled");
-    setIde(!ide);
-  };
-
   const topbar = (
     <TopbarRight>
       {canPreview && !ide && (
@@ -906,20 +923,23 @@ function CodeBody() {
         agentBusy={busy}
         changes={<DiffsPanel pending={pending} onDecide={decide} />}
         changesCount={pending.length}
-        browserTerminal={local ? (client ? <LocalTerminal client={client} root={local.rootId} folders={[{ rootId: local.rootId, name: local.name }, ...extraFolders.map((f) => ({ rootId: f.rootId, name: f.name }))]} pendingCommand={termCmd} onExplainFailure={(cmd, code, out) => { setIdeLayout({ agent: true }); void runTurn(`Explain why this terminal command failed (exit code ${code ?? "unknown"}):\n\`${cmd}\`\n\nOutput:\n\`\`\`\n${out.slice(-2000)}\n\`\`\``); }} /> : <NotYet what="Connect the local service to use the terminal." />) : <Terminal lines={term} cwd={cwd} busy={busy} onRun={terminalRun} />}
-        git={local ? null : (
+        browserTerminal={local ? (client ? <LocalTerminal client={client} root={local.rootId} path={local.path} onOpen={showFile} folders={[{ rootId: local.rootId, name: local.name }, ...extraFolders.map((f) => ({ rootId: f.rootId, name: f.name }))]} pendingCommand={termCmd} onExplainFailure={(cmd, code, out) => { setIdeLayout({ agent: true }); void runTurn(`Explain why this terminal command failed (exit code ${code ?? "unknown"}):\n\`${cmd}\`\n\nOutput:\n\`\`\`\n${out.slice(-2000)}\n\`\`\``); }} /> : <NotYet what="Connect the local service to use the terminal." />) : <Terminal lines={term} cwd={cwd} busy={busy} onRun={terminalRun} onOpen={showFile} />}
+        gitBase={gitBase}
+        git={local ? null : ({ onCompare, onOpen }) => (
           <div className="flex min-h-0 flex-1 flex-col">
             <p className="px-3 pb-2 text-xs text-faint">Browser session: this history is kept by DevSpace in your browser. It is not a Git repository and nothing is committed to disk.</p>
-            <GitPanel git={ws.git} files={files} onChange={(git) => updateWorkspace(ws.id, (w) => ({ ...w, git }))} />
+            <GitPanel git={ws.git} files={files} onCompare={onCompare} onOpen={onOpen} onChange={(git, next) => updateWorkspace(ws.id, (w) => (next ? userEdited({ ...w, git, files: next }, compareFiles(w.files, next).map((f) => f.path), Date.now(), "discarded changes in") : { ...w, git }))} />
           </div>
         )}
         preview={local ? null : <Preview files={files} />}
         commands={agentCommands}
         request={request}
         onActiveFile={setOpenFile}
-        onNote={setNote}
-        onExit={() => setIde(false)}
+        message={error || note}
+        onExit={exitIde}
+        onExitReady={exitReady}
         assist={assist}
+        assistDown={assistDown}
         onRunShell={(cmd) => setTermCmd({ cmd, seq: Date.now() })}
         onAskAi={(prompt) => { setIdeLayout({ agent: true }); void runTurn(prompt); }}
       />

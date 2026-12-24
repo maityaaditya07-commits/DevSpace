@@ -77,7 +77,7 @@ function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: Me
             disabled={it.disabled}
             onMouseEnter={() => setIndex(i)}
             onClick={() => run(i)}
-            className={`flex w-full items-center gap-6 px-3 py-1 text-left disabled:opacity-40 ${index === i ? "bg-surface-2" : ""} ${it.danger ? "text-red-500" : "text-fg"}`}
+            className={`flex w-full items-center gap-6 px-3 py-1 text-left disabled:opacity-40 ${index === i ? "bg-surface-2" : ""} ${it.danger ? "text-danger" : "text-fg"}`}
           >
             <span className="flex-1">{it.label}</span>
             {it.keys && <span className="text-[11px] text-faint">{it.keys}</span>}

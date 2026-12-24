@@ -90,7 +90,9 @@ type Options = { mode: PermissionMode; power: Power; instructions?: string; inst
 const LOCAL = (name: string) => `This session is the real folder "${name}" on the user's computer. Your changes are written to disk (in ask mode, after the user accepts them). Commands run in a real terminal in this folder: non-interactive (no input), with a time limit, so never start servers or watchers. Some commands wait for the user's approval (installs, deletes, network, publishing) and some are refused (administrator rights, printing secrets); read each result's status. Credential files (.env, keys) are refused to you.`;
 
 export function codeSystem({ mode, power, instructions, instructionFile: from, files, focus, project, folder, brief, inspected, exclude }: Options): string {
-  const parts = [BASE, todayLine(), mode === "plan" ? PLAN : "", POWER_PROMPT[power], folder ? LOCAL(folder) : ""];
+  // A real folder can hold any language, so the browser workspace's own description must not contradict that.
+  const base = folder ? BASE.replace(" in a browser workspace of static web files (HTML, CSS, JavaScript)", " working in a real project folder on the user's computer") : BASE;
+  const parts = [base, todayLine(), mode === "plan" ? PLAN : "", POWER_PROMPT[power], folder ? LOCAL(folder) : ""];
   if (instructions) parts.push(`Project instructions (from ${from ?? "the project's instruction file"}):\n${instructions}`);
   if (brief) parts.push(brief);
   if (focus) parts.push(`The user is focused on ${focus}.`);

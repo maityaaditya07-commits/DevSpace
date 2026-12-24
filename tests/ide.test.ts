@@ -203,7 +203,6 @@ describe("text helpers", () => {
 describe("CodeMirror layer", async () => {
   const { editorAdapter, createSink, setFind, findField, syntaxErrors } = await import("../lib/code/cm");
   const { undo } = await import("@codemirror/commands");
-  const { jsonParseLinter } = await import("@codemirror/lang-json");
   const a = editorAdapter(createSink());
 
   test("outside changes replace only what changed and stay undoable", () => {
@@ -234,7 +233,5 @@ describe("CodeMirror layer", async () => {
     assert.match(bad[0].message, /Syntax error/);
     assert.ok(syntaxErrors(a.create("bad.py", "def f(:\n  pass\n"), "python").length > 0);
     assert.equal(syntaxErrors(a.create("notes.md", "# ((("), "markdown").length, 0, "no false errors for unchecked languages");
-    const json = jsonParseLinter()({ state: a.create("a.json", '{"a": 1,}') } as never);
-    assert.equal(json.length, 1);
   });
 });

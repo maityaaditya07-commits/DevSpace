@@ -10,6 +10,12 @@ export type EditorSettings = {
   wordWrap: boolean;
   whitespace: boolean; // show spaces and tabs
   lineNumbers: boolean;
+  stickyScroll: boolean; // keep the headings of the blocks you are in at the top
+  bracketColors: boolean;
+  indentGuides: boolean;
+  formatOnSave: boolean;
+  trimOnSave: boolean; // spaces at the ends of lines
+  finalNewline: boolean; // end saved files with a line break
 };
 
 export const EDITOR_DEFAULTS: EditorSettings = {
@@ -20,6 +26,12 @@ export const EDITOR_DEFAULTS: EditorSettings = {
   wordWrap: false,
   whitespace: false,
   lineNumbers: true,
+  stickyScroll: true,
+  bracketColors: true,
+  indentGuides: true,
+  formatOnSave: false,
+  trimOnSave: false,
+  finalNewline: false,
 };
 
 const KEY = "ide-editor";
@@ -38,6 +50,12 @@ export function cleanSettings(raw: unknown): EditorSettings {
     wordWrap: r.wordWrap === true,
     whitespace: r.whitespace === true,
     lineNumbers: r.lineNumbers !== false,
+    stickyScroll: r.stickyScroll !== false,
+    bracketColors: r.bracketColors !== false,
+    indentGuides: r.indentGuides !== false,
+    formatOnSave: r.formatOnSave === true,
+    trimOnSave: r.trimOnSave === true,
+    finalNewline: r.finalNewline === true,
   };
 }
 

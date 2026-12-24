@@ -4,12 +4,12 @@ import type { CommandClass } from "@/local/commands";
 import type { Actor, Encoding, Entry, FileData, FsEvent, RootInfo } from "@/local/protocol";
 import type { DevState, Project } from "@/local/dev";
 import type { CoworkJob } from "@/local/cowork";
-import type { DebugSnapshot } from "@/local/debug";
-import type { Branch, Checkpoint, GitBlameLine, GitCommit, GitRemote, GitStash, GitStatus } from "@/local/git";
-import type { LspDiagnostic, LspLocation, LspRenameEdit } from "@/local/lsp";
+import type { Breakpoints, DebugSnapshot, LaunchOptions, Point } from "@/local/debug";
+import type { Branch, Checkpoint, GitBlameLine, GitCommit, GitRemote, GitStash, GitStatus, FileCommit, GitTag, Operation } from "@/local/git";
+import type { LspCompletions, LspDiagnostic, LspEdit, LspHover, LspLocation, LspRenameEdit, LspSignature, LspSymbol, LspTarget } from "@/local/lsp";
 import type { HistoryItem, ProcInfo, RunResult, SessionInfo, TermEvent } from "@/local/terminal";
 
-export type { Branch, Checkpoint, CoworkJob, DebugSnapshot, DevState, GitBlameLine, GitCommit, GitRemote, GitStash, GitStatus, LspDiagnostic, LspLocation, LspRenameEdit, Project };
+export type { Branch, Checkpoint, CoworkJob, DebugSnapshot, DevState, GitBlameLine, GitCommit, GitRemote, GitStash, GitStatus, GitTag, FileCommit, Operation, LspDiagnostic, LspLocation, LspRenameEdit, Project };
 
 export type { HistoryItem, ProcInfo, SessionInfo, TermEvent };
 export type PageSnapshot = { url: string; title: string; text: string; elements: { ref: string; tag: string; role: string; type: string; name: string; href?: string; password?: boolean }[]; blocked: string[] };
@@ -36,9 +36,18 @@ export const approvalOf = (e: unknown): PendingApproval | null =>
   e instanceof LocalError && e.code === "needs_approval" ? ((e.details?.approval as PendingApproval | undefined) ?? null) : null;
 export type Profile = "ask" | "balanced" | "autonomous" | "sandboxed";
 
-export const OFFLINE = "The DevSpace local service isn't running. Start it with npm run local, then check Settings › Local.";
+const DEFAULT_APP = /^http:\/\/(localhost|127\.0\.0\.1):3000$/;
+const appOrigin = () => (typeof location === "undefined" ? "http://localhost:3000" : location.origin);
+/** The command that starts the local service for the address DevSpace is open on (it refuses any other site). */
+export const serviceCommand = (origin = appOrigin()) => `npm run local${DEFAULT_APP.test(origin) ? "" : ` -- --origin ${origin}`}`;
+/** The browser can't tell "not running" from "refused this address", so the message covers both. */
+export const offline = (origin = appOrigin()) =>
+  `DevSpace can't reach its local service. In the DevSpace folder on this computer, run: ${serviceCommand(origin)}${DEFAULT_APP.test(origin) ? "" : " (this also allows this website). If your browser asks to reach devices on your local network, allow it"}.`;
 
 export type WriteFile = { path: string; content: string; encoding?: Encoding; bom?: boolean; expectHash?: string | null; approval?: string };
+
+/** A place in a file, for code help. `unsaved`: the text of open files as the editor has it, by path in that folder. */
+export type Place = { root: string; path: string; line?: number; col?: number; unsaved?: Record<string, string> };
 
 export class LocalClient {
   readonly url: string;
@@ -65,7 +74,7 @@ export class LocalClient {
       });
     } catch (e) {
       if (signal?.aborted) throw e;
-      throw new LocalError("offline", OFFLINE);
+      throw new LocalError("offline", offline());
     }
     const data = (await res.json().catch(() => null)) as (T & { error?: { code: string; message: string } & Record<string, unknown> }) | null;
     if (!res.ok || !data) {
@@ -77,6 +86,16 @@ export class LocalClient {
 
   private q = (params: Record<string, string | number | undefined>) =>
     "?" + Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join("&");
+
+  /** A picture, sound or video as it is on disk. */
+  media = async (root: string, path: string): Promise<Blob> => {
+    const res = await fetch(this.url + "/fs/media" + this.q({ root, path }), { headers: { Authorization: `Bearer ${this.token}`, "X-DevSpace-Actor": this.actor } }).catch(() => { throw new LocalError("offline", offline()); });
+    if (!res.ok) {
+      const e = ((await res.json().catch(() => null)) as { error?: { code: string; message: string } } | null)?.error;
+      throw new LocalError(e?.code ?? "http", e?.message ?? `The local service answered ${res.status}.`, res.status);
+    }
+    return res.blob();
+  };
 
   async health(): Promise<boolean> {
     try {
@@ -139,7 +158,7 @@ export class LocalClient {
   gitCommit = (root: string, message: string, amend = false) => this.call<{ hash: string; subject: string }>("POST", "/git/commit", { root, message, amend });
   gitBranches = (root: string) => this.call<{ branches: Branch[] }>("GET", "/git/branches" + this.q({ root })).then((r) => r.branches);
   gitSwitch = (root: string, branch: string, create = false) => this.call("POST", "/git/switch", { root, branch, create });
-  gitShow = (root: string, path: string, ref: "HEAD" | "index") => this.call<{ content: string | null }>("GET", "/git/show" + this.q({ root, path, ref })).then((r) => r.content);
+  gitShow = (root: string, path: string, ref: string) => this.call<{ content: string | null }>("GET", "/git/show" + this.q({ root, path, ref })).then((r) => r.content);
   gitDiscard = (root: string, paths: string[]) => this.call<{ checkpoint: string }>("POST", "/git/discard", { root, paths });
   checkpoints = (root: string) => this.call<{ checkpoints: Checkpoint[] }>("GET", "/git/checkpoints" + this.q({ root })).then((r) => r.checkpoints);
   createCheckpoint = (root: string, label: string) => this.call<{ checkpoint: Checkpoint }>("POST", "/git/checkpoints", { root, label }).then((r) => r.checkpoint);
@@ -157,14 +176,28 @@ export class LocalClient {
   gitStashPop = (root: string, ref?: string) => this.call("POST", "/git/stash-pop", { root, ref });
   gitStashDrop = (root: string, ref: string) => this.call("POST", "/git/stash-drop", { root, ref });
   gitBlame = (root: string, path: string) => this.call<{ lines: GitBlameLine[] }>("GET", "/git/blame" + this.q({ root, path })).then((r) => r.lines);
+  gitCommitFiles = (root: string, hash: string) => this.call<{ files: { path: string; change: "A" | "D" | "M" }[] }>("GET", "/git/commit-files" + this.q({ root, hash })).then((r) => r.files);
+  gitFileLog = (root: string, path: string) => this.call<{ commits: FileCommit[] }>("GET", "/git/file-log" + this.q({ root, path })).then((r) => r.commits);
+  gitStageText = (root: string, path: string, content: string, expect: string | null) => this.call("POST", "/git/stage-text", { root, path, content, expect });
+  gitTags = (root: string) => this.call<{ tags: GitTag[] }>("GET", "/git/tags" + this.q({ root })).then((r) => r.tags);
+  gitTagCreate = (root: string, name: string, commit = "HEAD", message = "") => this.call("POST", "/git/tag-create", { root, name, commit, message });
+  gitTagDelete = (root: string, name: string) => this.call("POST", "/git/tag-delete", { root, name });
+  gitOperation = (root: string, op: Operation, action: "start" | "continue" | "skip" | "abort", ref = "") => this.call<{ conflicts: boolean; output: string }>("POST", "/git/operation", { root, op, action, ref });
   gitLog = (root: string, limit = 50) => this.call<{ commits: GitCommit[] }>("GET", "/git/log" + this.q({ root, limit })).then((r) => r.commits);
-  lspDiagnostics = (root: string, path: string, content?: string) => this.call<{ diagnostics: LspDiagnostic[] }>("POST", "/lsp/diagnostics", { root, path, content }).then((r) => r.diagnostics);
-  lspDefinition = (root: string, path: string, line: number, col: number, content?: string) => this.call<{ locations: LspLocation[] }>("POST", "/lsp/definition", { root, path, line, col, content }).then((r) => r.locations);
-  lspReferences = (root: string, path: string, line: number, col: number, content?: string) => this.call<{ locations: LspLocation[] }>("POST", "/lsp/references", { root, path, line, col, content }).then((r) => r.locations);
-  lspRename = (root: string, path: string, line: number, col: number, newName: string, content?: string) => this.call<{ edits: LspRenameEdit[] }>("POST", "/lsp/rename", { root, path, line, col, newName, content }).then((r) => r.edits);
-  debugStart = (root: string, path: string, breakpoints: number[] = []) => this.call<{ session: DebugSnapshot }>("POST", "/debug/start", { root, path, breakpoints }).then((r) => r.session);
+  lspDiagnostics = (at: Place) => this.call<{ diagnostics: LspDiagnostic[] }>("POST", "/lsp/diagnostics", at).then((r) => r.diagnostics);
+  lspHover = (at: Place) => this.call<{ hover: LspHover | null }>("POST", "/lsp/hover", at).then((r) => r.hover);
+  lspComplete = (at: Place) => this.call<LspCompletions>("POST", "/lsp/complete", at);
+  lspSignature = (at: Place) => this.call<{ signature: LspSignature | null }>("POST", "/lsp/signature", at).then((r) => r.signature);
+  lspDefinition = (at: Place, kind: LspTarget = "definition") => this.call<{ locations: LspLocation[] }>("POST", "/lsp/definition", { ...at, kind }).then((r) => r.locations);
+  lspSymbols = (root: string, query: string, unsaved: Record<string, string> = {}) => this.call<{ symbols: LspSymbol[] }>("POST", "/lsp/symbols", { root, query, unsaved }).then((r) => r.symbols);
+  lspReferences = (at: Place) => this.call<{ locations: LspLocation[] }>("POST", "/lsp/references", at).then((r) => r.locations);
+  lspRename = (at: Place, newName: string) => this.call<{ edits: LspRenameEdit[] }>("POST", "/lsp/rename", { ...at, newName }).then((r) => r.edits);
+  lspOrganizeImports = (at: Place) => this.call<{ edits: LspEdit[] }>("POST", "/lsp/organize-imports", at).then((r) => r.edits);
+  debugStart = (root: string, path: string, breakpoints: Breakpoints = {}, options: LaunchOptions = {}) => this.call<{ session: DebugSnapshot }>("POST", "/debug/start", { root, path, breakpoints, options }).then((r) => r.session);
   debugState = (root: string, id: string) => this.call<{ session: DebugSnapshot }>("GET", "/debug/state" + this.q({ root, id })).then((r) => r.session);
   debugAction = (root: string, id: string, op: "resume" | "stepOver" | "stepInto" | "stepOut") => this.call<{ session: DebugSnapshot }>("POST", "/debug/action", { root, id, op }).then((r) => r.session);
+  debugBreakpoints = (root: string, id: string, path: string, points: Point[]) => this.call("POST", "/debug/breakpoints", { root, id, path, points });
+  debugEvaluate = (root: string, id: string, expression: string) => this.call<{ value: string; failed: boolean }>("POST", "/debug/evaluate", { root, id, expression });
   debugStop = (root: string, id: string) => this.call("POST", "/debug/stop", { root, id });
   coworkJobs = () => this.call<{ jobs: CoworkJob[] }>("GET", "/cowork/jobs").then((r) => r.jobs);
   coworkUpsert = (job: Partial<CoworkJob> & { title: string }) => this.call<{ job: CoworkJob }>("POST", "/cowork/jobs", job).then((r) => r.job);

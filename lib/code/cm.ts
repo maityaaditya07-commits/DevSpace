@@ -1,22 +1,29 @@
 // CodeMirror setup for the IDE: one EditorState per open file (undo history, selection and folds survive tab
 // switches), language support, instant local diagnostics and completions, and find highlighting.
-import { autocompletion, closeBrackets, closeBracketsKeymap, completeFromList, completionKeymap } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { css } from "@codemirror/lang-css";
-import { html } from "@codemirror/lang-html";
+import { css, cssLanguage } from "@codemirror/lang-css";
+import { autoCloseTags, html, htmlLanguage } from "@codemirror/lang-html";
 import { javascript } from "@codemirror/lang-javascript";
-import { json, jsonParseLinter } from "@codemirror/lang-json";
+import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
 import { bracketMatching, ensureSyntaxTree, foldGutter, foldKeymap, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { linter, lintGutter, lintKeymap, type Diagnostic } from "@codemirror/lint";
 import { Annotation, Compartment, EditorState, Facet, Prec, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
-import { crosshairCursor, Decoration, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, highlightWhitespace, keymap, lineNumbers, rectangularSelection, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { debugExtensions } from "./breakpoints";
+import { lineMarks, type LineMark } from "./changes";
+import { Decoration, gutter, GutterMarker, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, highlightWhitespace, keymap, lineNumbers, rectangularSelection, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import type { StateAdapter } from "./editors";
+import { serviceErrors, serviceExtensions, type ServiceRef } from "./service";
 import { assistExtensions, type AssistHooks } from "./ghost";
+import { selectAllMatches, selectNextMatch } from "./multi";
+import { bracketColors, indentGuides, stickyScroll } from "./scenery";
+import { emmetCompletions, webCompletions, webDiagnostics, webHoverBox } from "./web-editor";
+import { webLanguage } from "./weblang";
 import { cLang, cppLang, goLang, javaLang, rustLang } from "./langs";
-import { snippetsFor } from "./snippets";
+import { snippetSource } from "./snippets";
 import { detectIndent, detectLanguage, findMatches, type FindQuery, type LanguageId } from "./text";
 
 const theme = EditorView.theme({
@@ -25,10 +32,24 @@ const theme = EditorView.theme({
   ".cm-content": { caretColor: "var(--nv-text)", padding: "8px 0" },
   ".cm-cursor": { borderLeftColor: "var(--nv-text)" },
   ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--faint)", border: "none" },
-  ".cm-activeLine": { backgroundColor: "var(--surface)" },
+  // See-through, because the selection is drawn behind the text; and selected code keeps its own colours.
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--fg) 5%, transparent)" },
+  ".cm-line::selection, .cm-line ::selection": { color: "inherit !important", backgroundColor: "transparent !important" },
   ".cm-activeLineGutter": { backgroundColor: "var(--surface)", color: "var(--fg)" },
   "&.cm-focused": { outline: "none" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "rgba(118,185,0,0.28) !important" },
+  ".cm-breakpoint-gutter": { width: "16px", cursor: "pointer" },
+  ".cm-breakpoint-gutter .cm-gutterElement:hover": { background: "radial-gradient(circle, color-mix(in srgb, var(--danger) 45%, transparent) 4px, transparent 5px)" },
+  ".cm-breakpoint": { background: "radial-gradient(circle, var(--danger) 4.5px, transparent 5.5px) !important" },
+  ".cm-breakpoint-if": { background: "radial-gradient(circle, var(--bg) 1.5px, var(--danger) 2px 4.5px, transparent 5.5px) !important" },
+  ".cm-breakpoint-log": { background: "linear-gradient(45deg, transparent 34%, var(--danger) 34% 66%, transparent 66%) center / 11px 11px no-repeat !important" },
+  ".cm-breakpoint-off": { background: "radial-gradient(circle, transparent 3px, var(--faint) 3.5px 4.5px, transparent 5.5px) !important" },
+  ".cm-stopped-line": { backgroundColor: "rgba(250, 200, 40, 0.22) !important" },
+  ".cm-change-gutter": { width: "3px", marginLeft: "4px" },
+  ".cm-change-gutter .cm-gutterElement": { padding: "0" },
+  ".cm-change-added": { backgroundColor: "var(--nv)" },
+  ".cm-change-changed": { backgroundColor: "#3b82f6" },
+  ".cm-change-deleted": { borderBottom: "3px solid var(--danger)" },
   ".cm-foldGutter span": { color: "var(--faint)" },
   ".cm-find-match": { backgroundColor: "rgba(250, 200, 40, 0.25)", borderRadius: "2px" },
   ".cm-find-current": { backgroundColor: "rgba(250, 160, 20, 0.55)", outline: "1px solid rgba(250,160,20,0.9)" },
@@ -36,6 +57,21 @@ const theme = EditorView.theme({
   ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "var(--surface-2)", color: "var(--fg)" },
   ".cm-diagnostic-error": { borderLeftColor: "#ef4444" },
   ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy #ef4444", textUnderlineOffset: "3px" },
+  ".cm-hover-info": { maxWidth: "36rem", maxHeight: "16rem", overflow: "auto", padding: "8px 10px", fontSize: "12.5px", lineHeight: "1.5" },
+  ".cm-hover-info code": { whiteSpace: "pre-wrap", fontFamily: "var(--ed-font, var(--font-mono))" },
+  ".cm-hover-info p": { marginTop: "6px", color: "var(--muted)", whiteSpace: "pre-wrap" },
+  ".cm-completionInfo": { maxWidth: "24rem", overflowWrap: "anywhere", whiteSpace: "pre-wrap", padding: "8px 10px", fontSize: "12.5px" },
+  ".cm-hover-info b": { color: "var(--nv-text)" },
+  ".cm-bracket-0, .cm-bracket-0 *": { color: "var(--syn-str)" },
+  ".cm-bracket-1, .cm-bracket-1 *": { color: "var(--syn-type)" },
+  ".cm-bracket-2, .cm-bracket-2 *": { color: "var(--syn-fn)" },
+  ".cm-looked-at": { backgroundColor: "color-mix(in srgb, var(--nv) 18%, transparent)" },
+  ".cm-guides": { backgroundImage: "repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--guide-step))", backgroundSize: "var(--guide-width) 100%", backgroundPosition: "6px 0", backgroundRepeat: "no-repeat" },
+  ".cm-sticky": { position: "absolute", top: "0", left: "0", right: "0", zIndex: "5", backgroundColor: "var(--bg)", borderBottom: "1px solid var(--line)", boxShadow: "0 4px 8px -6px rgba(0,0,0,0.5)", fontFamily: "var(--ed-font, var(--font-mono))", lineHeight: "var(--ed-line-height, 1.6)", overflow: "hidden" },
+  ".cm-sticky-line": { display: "flex", cursor: "pointer", whiteSpace: "pre", tabSize: "inherit" },
+  ".cm-sticky-line:hover": { backgroundColor: "var(--surface)" },
+  ".cm-sticky-number": { flexShrink: "0", textAlign: "right", paddingRight: "28px", boxSizing: "border-box", color: "var(--faint)" },
+  ".cm-sticky-code": { flex: "1", overflow: "hidden", paddingLeft: "6px" },
   ".cm-ghost": { color: "var(--faint)", opacity: "0.75", whiteSpace: "pre", fontStyle: "italic" },
   ".cm-diagnosticAction": { backgroundColor: "var(--nv)", color: "#000", borderRadius: "4px", padding: "1px 6px", marginLeft: "8px" },
 });
@@ -56,8 +92,10 @@ function languageSupport(lang: LanguageId): Extension[] {
     case "jsx": return [javascript({ jsx: true })];
     case "typescript": return [javascript({ typescript: true })];
     case "tsx": return [javascript({ jsx: true, typescript: true })];
-    case "html": case "xml": return [html()];
-    case "css": case "scss": return [css()];
+    // Suggestions for these come from their language service (web-editor.ts); scripts and styles in a page keep their own.
+    case "html": return [htmlLanguage, autoCloseTags, javascript().support, css().support];
+    case "xml": return [html()];
+    case "css": case "scss": return [cssLanguage];
     case "json": return [json()];
     case "markdown": return [markdown()];
     case "python": return [python()];
@@ -69,6 +107,8 @@ function languageSupport(lang: LanguageId): Extension[] {
     default: return [];
   }
 }
+
+const sticky = stickyScroll(highlight);
 
 const CHECKED: LanguageId[] = ["javascript", "jsx", "typescript", "tsx", "css", "scss", "python"];
 
@@ -90,15 +130,19 @@ export function syntaxErrors(state: EditorState, lang: LanguageId): Diagnostic[]
   return out;
 }
 
-function diagnostics(lang: LanguageId, assist?: AssistHooks): Extension[] {
-  // Each problem offers "Fix with AI" when the assistant is connected; the fix is shown as a diff to accept.
-  const withFix = (list: Diagnostic[]) =>
-    assist ? list.map((d) => ({ ...d, actions: [...(d.actions ?? []), { name: "Fix with AI", apply: (view: EditorView, from: number, to: number) => assist.fix(view, from, to, d.message) }] })) : list;
-  if (lang === "json") {
-    const json = jsonParseLinter();
-    return [linter((view) => withFix(json(view)), { delay: 250 })];
-  }
-  return CHECKED.includes(lang) ? [linter((view) => withFix(syntaxErrors(view.state, lang)), { delay: 300 })] : [];
+/** Everything wrong in a file: from the local service when it is there, else what the parser sees. */
+export async function findProblems(state: EditorState, path: string, assist?: AssistHooks, service?: ServiceRef): Promise<Diagnostic[]> {
+  const lang = detectLanguage(path, state.doc.line(1).text);
+  const web = webLanguage(path, lang);
+  const list = (web ? await webDiagnostics(state, path, web).catch(() => null) : await serviceErrors(state, path, service)) ?? syntaxErrors(state, lang);
+  return withFix(list, assist);
+}
+// Each problem offers "Fix with AI" when the assistant is connected; the fix is shown as a diff to accept.
+const withFix = (list: Diagnostic[], assist?: AssistHooks): Diagnostic[] =>
+  assist ? list.map((d) => ({ ...d, actions: [...(d.actions ?? []), { name: "Fix with AI", apply: (view: EditorView, from: number, to: number) => assist.fix(view, from, to, d.message) }] })) : list;
+
+function diagnostics(path: string, lang: LanguageId, assist?: AssistHooks, service?: ServiceRef): Extension[] {
+  return CHECKED.includes(lang) || webLanguage(path, lang) ? [linter((view) => findProblems(view.state, path, assist, service), { delay: 300 })] : [];
 }
 
 // ---------------------------------------------------------------- find highlighting
@@ -125,20 +169,52 @@ export const findField = StateField.define<FindState>({
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
 
+// ---------------------------------------------------------------- marks for lines that differ from the last commit
+
+/** The version to compare with (the staged or committed text), or null for none. */
+export const setBase = StateEffect.define<string | null>();
+const MARKS_MAX = 300_000; // characters; larger files go without marks so typing stays quick
+class ChangeMarker extends GutterMarker {
+  readonly elementClass: string;
+  constructor(kind: LineMark) {
+    super();
+    this.elementClass = `cm-change cm-change-${kind}`;
+  }
+}
+const MARKER = { added: new ChangeMarker("added"), changed: new ChangeMarker("changed"), deleted: new ChangeMarker("deleted") };
+const marksFor = (base: string | null, state: EditorState) => (base === null || state.doc.length > MARKS_MAX || base.length > MARKS_MAX ? new Map<number, LineMark>() : lineMarks(base, state.doc.toString()));
+export const changesField = StateField.define<{ base: string | null; marks: Map<number, LineMark> }>({
+  create: () => ({ base: null, marks: new Map() }),
+  update(v, tr) {
+    let base = v.base;
+    for (const e of tr.effects) if (e.is(setBase)) base = e.value;
+    return base === v.base && !tr.docChanged ? v : { base, marks: marksFor(base, tr.state) };
+  },
+});
+const changeGutter = gutter({
+  class: "cm-change-gutter",
+  lineMarker(view, block) {
+    const { marks } = view.state.field(changesField);
+    if (!marks.size) return null;
+    const n = view.state.doc.lineAt(block.from).number;
+    const kind = marks.get(n) ?? (n === 1 && marks.has(0) ? "deleted" : undefined);
+    return kind ? MARKER[kind] : null;
+  },
+  lineMarkerChange: (u) => u.startState.field(changesField) !== u.state.field(changesField),
+});
+
 // ---------------------------------------------------------------- states
 
-/** Where every view update goes; the active editor attaches its handler. */
+/** Where every view update goes. Every open editor attaches a handler (split editors: one per group). */
 export type Sink = { update: (u: ViewUpdate) => void; attach: (fn: (u: ViewUpdate) => void) => () => void };
 
 export function createSink(): Sink {
-  let handler: (u: ViewUpdate) => void = () => {};
+  const handlers = new Set<(u: ViewUpdate) => void>();
   return {
-    update: (u) => handler(u),
+    update: (u) => [...handlers].forEach((fn) => fn(u)),
     attach(fn) {
-      handler = fn;
-      return () => {
-        if (handler === fn) handler = () => {};
-      };
+      handlers.add(fn);
+      return () => void handlers.delete(fn);
     },
   };
 }
@@ -154,9 +230,19 @@ export const filePath = Facet.define<string, string>({ combine: (v) => v[0] ?? "
 /** Marks edits copied from another view of the same file, so they are never copied back. */
 export const mirrored = Annotation.define<boolean>();
 
-export type ViewOptions = { wordWrap: boolean; whitespace: boolean; lineNumbers: boolean; tabSize: "auto" | 2 | 4 | 8 };
+/** A file to look at, not to change, with one line marked. */
+export function readOnlyState(path: string, content: string, line: number): EditorState {
+  const doc = EditorState.create({ doc: content }).doc;
+  const at = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
+  return EditorState.create({
+    doc,
+    extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), syntaxHighlighting(highlight), languageSupport(detectLanguage(path, content.slice(0, 200).split("\n")[0])), theme, EditorView.decorations.of(Decoration.set(Decoration.line({ class: "cm-looked-at" }).range(at)))],
+  });
+}
+
+export type ViewOptions = { wordWrap: boolean; whitespace: boolean; lineNumbers: boolean; tabSize: "auto" | 2 | 4 | 8; stickyScroll: boolean; bracketColors: boolean; indentGuides: boolean };
 export const viewOptions = new Compartment();
-let currentOptions: ViewOptions = { wordWrap: false, whitespace: false, lineNumbers: true, tabSize: "auto" };
+let currentOptions: ViewOptions = { wordWrap: false, whitespace: false, lineNumbers: true, tabSize: "auto", stickyScroll: true, bracketColors: true, indentGuides: true };
 let currentExt: Extension | null = null; // built once per settings change; states carrying it are up to date
 
 export function optionsExtension(o: ViewOptions): Extension {
@@ -164,6 +250,9 @@ export function optionsExtension(o: ViewOptions): Extension {
     o.lineNumbers ? lineNumbers() : [],
     o.wordWrap ? EditorView.lineWrapping : [],
     o.whitespace ? highlightWhitespace() : [],
+    o.bracketColors ? bracketColors : [],
+    o.indentGuides ? indentGuides : [],
+    o.stickyScroll ? sticky : [],
     // A fixed tab size wins over the one detected from the file.
     o.tabSize === "auto" ? [] : Prec.highest([EditorState.tabSize.of(o.tabSize), indentUnit.of(" ".repeat(o.tabSize))]),
   ];
@@ -184,35 +273,54 @@ export function applyOptions(view: EditorView) {
   view.dispatch({ effects: viewOptions.reconfigure(ext) });
 }
 
-export function editorAdapter(sink: Sink, assist?: AssistHooks): StateAdapter<EditorState> {
+/** Files with Windows line endings keep them: the editor works with \n and puts \r\n back when the text is read. */
+const crlf = Facet.define<boolean, boolean>({ combine: (v) => v[0] ?? false });
+const plain = (text: string) => text.replace(/\r\n/g, "\n");
+
+export function editorAdapter(sink: Sink, assist?: AssistHooks, service?: ServiceRef, breakpointsOf?: (path: string) => unknown): StateAdapter<EditorState> {
   const create = (path: string, content: string) => {
     const lang = detectLanguage(path, content.slice(0, 200).split("\n")[0]);
     const indent = detectIndent(content);
+    const web = webLanguage(path, lang);
+    const suggest = web ? webCompletions(path, web) : null;
+    const emmet = emmetCompletions(lang);
+    const help = service ? serviceExtensions(path, service) : null;
     return EditorState.create({
       doc: content,
       extensions: [
+        debugExtensions(path, breakpointsOf?.(path)), // first, so breakpoints sit left of the line numbers
         viewOptions.of(optionsExt()),
+        changesField,
+        changeGutter,
         foldGutter(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
         highlightSpecialChars(),
         drawSelection(),
         dropCursor(),
-        rectangularSelection(),
-        crosshairCursor(),
+        EditorState.allowMultipleSelections.of(true),
+        // As in VS Code: Alt+click adds a cursor, Shift+Alt+drag selects a column, Cmd/Ctrl+click goes to a definition.
+        EditorView.clickAddsSelectionRange.of((e) => e.altKey && !e.shiftKey),
+        rectangularSelection({ eventFilter: (e) => e.altKey && e.shiftKey && e.button === 0 }),
         history(),
         indentOnInput(),
         bracketMatching(),
         closeBrackets(),
         autocompletion({ activateOnTypingDelay: 50 }),
-        EditorState.languageData.of(() => [{ autocomplete: completeFromList(snippetsFor(lang)) }]),
+        EditorState.languageData.of(() => [{ autocomplete: snippetSource(lang) }]),
         syntaxHighlighting(highlight),
         lintGutter(),
-        diagnostics(lang, assist),
+        diagnostics(path, lang, assist, service),
+        help?.extensions ?? [],
+        help?.complete ? EditorState.languageData.of(() => [{ autocomplete: help.complete }]) : [],
+        suggest ? EditorState.languageData.of(() => [{ autocomplete: suggest }]) : [],
+        emmet ? EditorState.languageData.of(() => [{ autocomplete: emmet }]) : [],
+        web ? webHoverBox(path, web) : [],
+        crlf.of(content.includes("\r\n")),
         assist ? assistExtensions(path, lang, assist) : [],
         indentUnit.of(indent),
         EditorState.tabSize.of(indent === "\t" ? 4 : indent.length || 2),
-        keymap.of([...closeBracketsKeymap, ...completionKeymap, ...lintKeymap, ...foldKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+        keymap.of([{ key: "Mod-d", run: selectNextMatch, preventDefault: true }, { key: "Mod-Shift-l", run: selectAllMatches, preventDefault: true }, ...closeBracketsKeymap, ...completionKeymap, ...lintKeymap, ...foldKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         theme,
         findField,
         languageSupport(lang),
@@ -224,10 +332,11 @@ export function editorAdapter(sink: Sink, assist?: AssistHooks): StateAdapter<Ed
   };
   return {
     create,
-    text: (s) => s.doc.toString(),
-    equals: (s, content) => s.doc.length === content.length && s.doc.toString() === content,
+    text: (s) => (s.facet(crlf) ? s.doc.toString().replace(/\n/g, "\r\n") : s.doc.toString()),
+    equals: (s, content) => s.doc.toString() === plain(content),
     // Only the changed middle is replaced, so the cursor and undo history stay meaningful.
-    replace(s, content) {
+    replace(s, next) {
+      const content = plain(next);
       const old = s.doc.toString();
       if (old === content) return s;
       let start = 0;

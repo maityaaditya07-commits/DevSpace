@@ -8,7 +8,7 @@ import { before, describe, test } from "node:test";
 import { codeSystem } from "../lib/agent";
 import { runCodeTurn, type CodeHost } from "../lib/code/engine";
 import { applyLocal, localFs, projectOverview } from "../lib/code/fs";
-import { LocalClient, LocalError } from "../lib/local/client";
+import { LocalClient, LocalError, offline, serviceCommand } from "../lib/local/client";
 import type { ModelPort } from "../lib/engine/types";
 import { NO_GIT } from "../lib/git";
 import type { Workspace } from "../lib/workspace";
@@ -53,6 +53,12 @@ const script = (replies: string[]): ModelPort => {
   let i = 0;
   return { label: "fake", async *stream() { yield replies[Math.min(i++, replies.length - 1)]; } };
 };
+
+test("the command to start the service allows the address DevSpace is open on", () => {
+  assert.equal(serviceCommand("http://localhost:3000"), "npm run local");
+  assert.equal(serviceCommand("https://my.example"), "npm run local -- --origin https://my.example");
+  assert.match(offline("https://my.example"), /--origin https:\/\/my\.example/);
+});
 
 describe("client and agent on a real folder", () => {
   test("the client reports a stopped service and a wrong token clearly", async () => {
@@ -163,4 +169,13 @@ describe("client and agent on a real folder", () => {
       rootConfig.profile = "autonomous";
     }
   });
+});
+
+test("the agent is told it works in a real folder, not a browser workspace", async () => {
+  const { codeSystem } = await import("../lib/agent");
+  const o = { mode: "auto" as const, power: "medium" as const, files: {} };
+  assert.match(codeSystem(o), /in a browser workspace of static web files/);
+  const real = codeSystem({ ...o, folder: "app" });
+  assert.doesNotMatch(real, /browser workspace of static web files/);
+  assert.match(real, /in a real project folder on the user's computer/);
 });

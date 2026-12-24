@@ -64,7 +64,7 @@ export default function MergeEditor({ text, onResolve, onClose }: {
   return (
     <div className="border-b border-line bg-surface px-3 py-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-yellow-500">Merge Conflicts ({hunks.length})</span>
+        <span className="font-medium text-warn">Merge Conflicts ({hunks.length})</span>
         {hunks.length > 0 && (
           <>
             <button onClick={() => applyAll("current")} className="rounded border border-line px-2 py-0.5 text-fg hover:border-nv">Accept All Current</button>

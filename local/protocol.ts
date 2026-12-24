@@ -52,4 +52,5 @@ export const DEFAULT_IGNORE = [
 ];
 
 export const MAX_READ_BYTES = 5_000_000;
+export const MAX_MEDIA_BYTES = 50_000_000;
 export const MAX_BODY_BYTES = 12_000_000;

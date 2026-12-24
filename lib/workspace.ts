@@ -6,6 +6,7 @@ import { NO_GIT, type Git } from "./git";
 import { idbDelete, idbDeletePrefix, idbEntries, idbGet, idbPut } from "./idb";
 import { readUser, sessionEmail, setUserString, useStored, useUserJson, useUserString, userKey, writeUser } from "./store";
 import { uid } from "./ui";
+import { dropSession, IDE_PREFIX } from "./code/session";
 import type { ProjectSettings } from "./code/project";
 import { normalizeWorkspace, type JournalEntry, type SnapshotStore } from "./code/history";
 
@@ -235,6 +236,7 @@ export function updateWorkspace(id: string, change: (ws: Workspace) => Workspace
 export function deleteWorkspace(id: string) {
   localStorage.removeItem(userKey(key(id))); // an old-format copy, if it was never migrated
   persist(userKey(key(id)), null);
+  void dropSession(id).catch(() => {}); // its open tabs and unsaved text
   writeUser(INDEX, readUser<WsMeta[]>(INDEX, NONE).filter((m) => m.id !== id));
   if (localStorage.getItem(userKey("code:active")) === id) setActiveWorkspace(null);
 }
@@ -248,6 +250,7 @@ export function purgeUserWorkspaces(email: string) {
   ready.delete(email);
   emit();
   void idbDeletePrefix(prefix).catch(() => {});
+  void idbDeletePrefix(`u:${email}:${IDE_PREFIX}`).catch(() => {});
 }
 
 export const TEMPLATES: { id: string; name: string; files: Files }[] = [

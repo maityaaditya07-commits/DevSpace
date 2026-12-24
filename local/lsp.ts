@@ -2,12 +2,22 @@
 // service (started lazily when TS/JS files are opened, evicted after idle timeout to respect memory limits), plus
 // Python syntax/type diagnostics via python3 / pyright if installed.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-export type LspDiagnostic = { line: number; col: number; endLine: number; endCol: number; message: string; severity: "error" | "warning" };
+export type LspDiagnostic = { line: number; col: number; endLine: number; endCol: number; message: string; severity: "error" | "warning"; fixes?: LspFix[] };
+/** A change to one file. Positions count characters in the file's text as the service saw it. */
+export type LspEdit = { path: string; start: number; length: number; newText: string };
+export type LspFix = { title: string; edits: LspEdit[] };
+export type LspHover = { line: number; col: number; endLine: number; endCol: number; text: string; docs: string };
+/** The call around the cursor: the function's parameters and which one is being typed. */
+export type LspSignature = { prefix: string; params: { label: string; docs: string }[]; suffix: string; active: number; docs: string; others: number };
+export type LspCompletions = { options: { label: string; kind: string; near: boolean }[] };
 export type LspLocation = { path: string; line: number; col: number; text?: string };
-export type LspRenameEdit = { path: string; start: number; length: number; newText: string };
+export type LspRenameEdit = LspEdit;
+export type LspTarget = "definition" | "type" | "implementation";
+export type LspSymbol = { name: string; kind: string; inside: string; path: string; line: number; col: number };
 
 type TsModule = typeof import("typescript");
 
@@ -23,12 +33,21 @@ async function getTs(): Promise<TsModule | null> {
   return tsMod;
 }
 
+/** Text that isn't saved yet, by path in the project. It wins over the file on disk. */
+export type Unsaved = Record<string, string>;
+
 type RootService = {
   service: import("typescript").LanguageService;
-  versions: Map<string, number>;
-  overrides: Map<string, string>;
+  opened: Set<string>; // files asked about so far
+  project: string[]; // every source file, once a whole-project question was asked
+  unsaved: Map<string, string>;
   lastUsed: number;
 };
+const SOURCE = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+const SKIP = ["**/node_modules", "**/.*", "**/dist", "**/build", "**/out", "**/coverage"];
+const MAX_FIXES = 12; // problems per check that come with ready-made fixes
+const MAX_OPTIONS = 400;
+const MAX_FILES = 4000; // very large projects: the nearest files only, so memory stays bounded
 
 const IDLE_MS = 5 * 60_000;
 const MAX_ROOTS = 3;
@@ -58,7 +77,8 @@ export class LspManager {
     }
   }
 
-  private async getTsService(rootPath: string, rel: string, content?: string): Promise<{ ts: TsModule; svc: RootService; fullPath: string } | null> {
+  /** `whole`: the question concerns the whole project (references, rename), so files never opened are read too. */
+  private async getTsService(rootPath: string, rel: string, unsaved: Unsaved = {}, whole = false): Promise<{ ts: TsModule; svc: RootService; fullPath: string } | null> {
     const ts = await getTs();
     if (!ts) return null;
     const fullPath = path.resolve(rootPath, rel);
@@ -68,8 +88,9 @@ export class LspManager {
         const oldest = [...this.tsRoots.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
         if (oldest) { oldest[1].service.dispose(); this.tsRoots.delete(oldest[0]); }
       }
-      const versions = new Map<string, number>();
-      const overrides = new Map<string, string>();
+      const opened = new Set<string>();
+      const texts = new Map<string, string>();
+      const state: Omit<RootService, "service"> = { opened, project: [], unsaved: texts, lastUsed: Date.now() };
       let options: import("typescript").CompilerOptions = {
         target: ts.ScriptTarget.ES2022,
         module: ts.ModuleKind.ESNext,
@@ -90,11 +111,17 @@ export class LspManager {
         }
       }
       const host: import("typescript").LanguageServiceHost = {
-        getScriptFileNames: () => [...new Set([...overrides.keys(), fullPath])],
-        getScriptVersion: (f) => String(versions.get(f) ?? 0),
+        getScriptFileNames: () => [...new Set([...opened, ...state.project])],
+        // Changes on disk (by you, the agent or Git) are noticed through the file's time and size.
+        getScriptVersion: (f) => {
+          const mine = texts.get(f);
+          if (mine !== undefined) return `u${createHash("sha1").update(mine).digest("base64")}`;
+          const st = fs.statSync(f, { throwIfNoEntry: false });
+          return st ? `d${st.mtimeMs}:${st.size}` : "gone";
+        },
         getScriptSnapshot: (f) => {
-          const ov = overrides.get(f);
-          if (ov !== undefined) return ts.ScriptSnapshot.fromString(ov);
+          const mine = texts.get(f);
+          if (mine !== undefined) return ts.ScriptSnapshot.fromString(mine);
           if (!fs.existsSync(f)) return undefined;
           return ts.ScriptSnapshot.fromString(fs.readFileSync(f, "utf8"));
         },
@@ -107,14 +134,14 @@ export class LspManager {
         directoryExists: ts.sys.directoryExists,
         getDirectories: ts.sys.getDirectories,
       };
-      svc = { service: ts.createLanguageService(host, ts.createDocumentRegistry()), versions, overrides, lastUsed: Date.now() };
+      svc = Object.assign(state, { service: ts.createLanguageService(host, ts.createDocumentRegistry()) });
       this.tsRoots.set(rootPath, svc);
     }
     svc.lastUsed = Date.now();
-    if (content !== undefined) {
-      svc.overrides.set(fullPath, content);
-      svc.versions.set(fullPath, (svc.versions.get(fullPath) ?? 0) + 1);
-    }
+    svc.unsaved.clear();
+    for (const [p, text] of Object.entries(unsaved)) svc.unsaved.set(path.resolve(rootPath, p), text);
+    if (rel) svc.opened.add(fullPath);
+    if (whole) svc.project = ts.sys.readDirectory(rootPath, SOURCE, SKIP).slice(0, MAX_FILES).map((f) => path.resolve(f));
     return { ts, svc, fullPath };
   }
 
@@ -132,17 +159,17 @@ export class LspManager {
     return rel.startsWith("..") || path.isAbsolute(rel) ? null : rel;
   }
 
-  async diagnostics(rootPath: string, rel: string, content?: string): Promise<LspDiagnostic[]> {
-    if (/\.(py|pyw|pyi)$/i.test(rel)) return pythonDiagnostics(rootPath, rel, content);
+  async diagnostics(rootPath: string, rel: string, unsaved: Unsaved = {}): Promise<LspDiagnostic[]> {
+    if (/\.(py|pyw|pyi)$/i.test(rel)) return pythonDiagnostics(rootPath, rel, unsaved[rel]);
     if (!/\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/i.test(rel)) return [];
-    const ctx = await this.getTsService(rootPath, rel, content);
+    const ctx = await this.getTsService(rootPath, rel, unsaved);
     if (!ctx) return [];
     const { ts, svc, fullPath } = ctx;
     const prog = svc.service.getProgram();
     const sf = prog?.getSourceFile(fullPath);
     if (!sf) return [];
     const all = [...svc.service.getSyntacticDiagnostics(fullPath), ...svc.service.getSemanticDiagnostics(fullPath)].slice(0, 80);
-    return all.map((d) => {
+    return all.map((d, i) => {
       const start = d.start ?? 0;
       const end = start + Math.max(1, d.length ?? 1);
       const a = this.fromPos(sf, start);
@@ -153,48 +180,110 @@ export class LspManager {
         endLine: b.line,
         endCol: b.col,
         message: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
-        severity: d.category === ts.DiagnosticCategory.Warning ? "warning" : "error",
+        severity: d.category === ts.DiagnosticCategory.Warning ? "warning" as const : "error" as const,
+        ...(i < MAX_FIXES ? { fixes: this.fixes(ctx, rootPath, start, end, d.code) } : {}),
       };
     });
   }
 
-  async definition(rootPath: string, rel: string, line: number, col: number, content?: string): Promise<LspLocation[]> {
-    const ctx = await this.getTsService(rootPath, rel, content);
+  private edits(rootPath: string, changes: readonly import("typescript").FileTextChanges[]): LspEdit[] {
+    return changes.flatMap((c) => {
+      const rel = this.relOf(rootPath, c.fileName);
+      return rel && !c.isNewFile ? c.textChanges.map((t) => ({ path: rel, start: t.span.start, length: t.span.length, newText: t.newText })) : [];
+    });
+  }
+
+  private fixes({ svc, fullPath }: { svc: RootService; fullPath: string }, rootPath: string, start: number, end: number, code: number): LspFix[] {
+    try {
+      return svc.service.getCodeFixesAtPosition(fullPath, start, end, [code], { indentSize: 2, convertTabsToSpaces: true }, {})
+        .slice(0, 4)
+        .map((f) => ({ title: f.description, edits: this.edits(rootPath, f.changes) }))
+        .filter((f) => f.edits.length);
+    } catch {
+      return []; // the compiler can fail on half-written code; the problem itself is still shown
+    }
+  }
+
+  async hover(rootPath: string, rel: string, line: number, col: number, unsaved: Unsaved = {}): Promise<LspHover | null> {
+    const ctx = await this.getTsService(rootPath, rel, unsaved);
+    const sf = ctx?.svc.service.getProgram()?.getSourceFile(ctx.fullPath);
+    if (!ctx || !sf) return null;
+    const info = ctx.svc.service.getQuickInfoAtPosition(ctx.fullPath, this.toPos(sf, line, col));
+    if (!info) return null;
+    const a = this.fromPos(sf, info.textSpan.start);
+    const b = this.fromPos(sf, info.textSpan.start + info.textSpan.length);
+    return { line: a.line, col: a.col, endLine: b.line, endCol: b.col, text: ctx.ts.displayPartsToString(info.displayParts).slice(0, 2000), docs: ctx.ts.displayPartsToString(info.documentation).slice(0, 2000) };
+  }
+
+  async complete(rootPath: string, rel: string, line: number, col: number, unsaved: Unsaved = {}): Promise<LspCompletions> {
+    const ctx = await this.getTsService(rootPath, rel, unsaved);
+    const sf = ctx?.svc.service.getProgram()?.getSourceFile(ctx.fullPath);
+    if (!ctx || !sf) return { options: [] };
+    const pos = this.toPos(sf, line, col);
+    const typed = /[\w$]*$/.exec(sf.text.slice(Math.max(0, pos - 100), pos))![0].toLowerCase();
+    const found = ctx.svc.service.getCompletionsAtPosition(ctx.fullPath, pos, {});
+    // sortText 11: things declared nearby; higher numbers are globals and keywords.
+    return { options: (found?.entries ?? []).filter((e) => e.name.toLowerCase().includes(typed)).slice(0, MAX_OPTIONS).map((e) => ({ label: e.name, kind: e.kind, near: e.sortText <= "11" })) };
+  }
+
+  async signature(rootPath: string, rel: string, line: number, col: number, unsaved: Unsaved = {}): Promise<LspSignature | null> {
+    const ctx = await this.getTsService(rootPath, rel, unsaved);
+    const sf = ctx?.svc.service.getProgram()?.getSourceFile(ctx.fullPath);
+    if (!ctx || !sf) return null;
+    const help = ctx.svc.service.getSignatureHelpItems(ctx.fullPath, this.toPos(sf, line, col), {});
+    const item = help?.items[help.selectedItemIndex];
+    if (!help || !item) return null;
+    const text = (parts: import("typescript").SymbolDisplayPart[]) => ctx.ts.displayPartsToString(parts).slice(0, 1000);
+    const active = item.isVariadic ? Math.min(help.argumentIndex, item.parameters.length - 1) : help.argumentIndex;
+    return { prefix: text(item.prefixDisplayParts), params: item.parameters.map((p) => ({ label: text(p.displayParts), docs: text(p.documentation) })), suffix: text(item.suffixDisplayParts), active, docs: text(item.documentation), others: help.items.length - 1 };
+  }
+
+  /** Sorts the imports and removes the unused ones. */
+  async organizeImports(rootPath: string, rel: string, unsaved: Unsaved = {}): Promise<LspEdit[]> {
+    const ctx = await this.getTsService(rootPath, rel, unsaved);
+    return ctx ? this.edits(rootPath, ctx.svc.service.organizeImports({ type: "file", fileName: ctx.fullPath }, {}, {})) : [];
+  }
+
+  /** Where a name is defined, where its type is, or what implements it. */
+  async definition(rootPath: string, rel: string, line: number, col: number, unsaved: Unsaved = {}, kind: LspTarget = "definition"): Promise<LspLocation[]> {
+    const ctx = await this.getTsService(rootPath, rel, unsaved, kind === "implementation");
     if (!ctx) return [];
     const sf = ctx.svc.service.getProgram()?.getSourceFile(ctx.fullPath);
     if (!sf) return [];
-    const defs = ctx.svc.service.getDefinitionAtPosition(ctx.fullPath, this.toPos(sf, line, col)) ?? [];
-    const out: LspLocation[] = [];
-    for (const d of defs) {
-      const r = this.relOf(rootPath, d.fileName);
-      const targetSf = ctx.svc.service.getProgram()?.getSourceFile(d.fileName);
-      if (!r || !targetSf) continue;
-      const pos = this.fromPos(targetSf, d.textSpan.start);
-      out.push({ path: r, line: pos.line, col: pos.col });
-    }
-    return out;
+    const { service } = ctx.svc;
+    const pos = this.toPos(sf, line, col);
+    const found = (kind === "type" ? service.getTypeDefinitionAtPosition(ctx.fullPath, pos) : kind === "implementation" ? service.getImplementationAtPosition(ctx.fullPath, pos) : service.getDefinitionAtPosition(ctx.fullPath, pos)) ?? [];
+    return this.places(ctx.svc, rootPath, found);
   }
 
-  async references(rootPath: string, rel: string, line: number, col: number, content?: string): Promise<LspLocation[]> {
-    const ctx = await this.getTsService(rootPath, rel, content);
+  private places(svc: RootService, rootPath: string, found: readonly { fileName: string; textSpan: { start: number } }[]): LspLocation[] {
+    return found.slice(0, 100).flatMap((d) => {
+      const rel = this.relOf(rootPath, d.fileName);
+      const sf = svc.service.getProgram()?.getSourceFile(d.fileName);
+      if (!rel || !sf) return []; // outside the folder, such as a type from a library
+      const at = this.fromPos(sf, d.textSpan.start);
+      return [{ path: rel, line: at.line, col: at.col, text: (sf.text.split("\n")[at.line - 1] ?? "").trim().slice(0, 140) }];
+    });
+  }
+
+  /** Functions, classes, variables and so on in the whole project whose name matches. */
+  async symbols(rootPath: string, query: string, unsaved: Unsaved = {}): Promise<LspSymbol[]> {
+    const ctx = await this.getTsService(rootPath, "", unsaved, true);
+    if (!ctx || !query) return [];
+    const items = ctx.svc.service.getNavigateToItems(query, 200, undefined, true, true);
+    return items.flatMap((i) => this.places(ctx.svc, rootPath, [i]).map((p) => ({ name: i.name, kind: i.kind, inside: i.containerName ?? "", path: p.path, line: p.line, col: p.col }))).slice(0, 100);
+  }
+
+  async references(rootPath: string, rel: string, line: number, col: number, unsaved: Unsaved = {}): Promise<LspLocation[]> {
+    const ctx = await this.getTsService(rootPath, rel, unsaved, true);
     if (!ctx) return [];
     const sf = ctx.svc.service.getProgram()?.getSourceFile(ctx.fullPath);
     if (!sf) return [];
-    const refs = ctx.svc.service.getReferencesAtPosition(ctx.fullPath, this.toPos(sf, line, col)) ?? [];
-    const out: LspLocation[] = [];
-    for (const ref of refs.slice(0, 100)) {
-      const r = this.relOf(rootPath, ref.fileName);
-      const targetSf = ctx.svc.service.getProgram()?.getSourceFile(ref.fileName);
-      if (!r || !targetSf) continue;
-      const pos = this.fromPos(targetSf, ref.textSpan.start);
-      const lineText = targetSf.text.split("\n")[pos.line - 1]?.trim() ?? "";
-      out.push({ path: r, line: pos.line, col: pos.col, text: lineText.slice(0, 140) });
-    }
-    return out;
+    return this.places(ctx.svc, rootPath, ctx.svc.service.getReferencesAtPosition(ctx.fullPath, this.toPos(sf, line, col)) ?? []);
   }
 
-  async rename(rootPath: string, rel: string, line: number, col: number, newName: string, content?: string): Promise<LspRenameEdit[]> {
-    const ctx = await this.getTsService(rootPath, rel, content);
+  async rename(rootPath: string, rel: string, line: number, col: number, newName: string, unsaved: Unsaved = {}): Promise<LspRenameEdit[]> {
+    const ctx = await this.getTsService(rootPath, rel, unsaved, true);
     if (!ctx) return [];
     const sf = ctx.svc.service.getProgram()?.getSourceFile(ctx.fullPath);
     if (!sf) return [];

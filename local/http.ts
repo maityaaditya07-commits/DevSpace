@@ -20,9 +20,17 @@ import type { Watchers } from "./watch.ts";
 import type { BrowserController } from "./browser.ts";
 import { COMPUTER, handleComputer } from "./computer.ts";
 import { CoworkRunner } from "./cowork.ts";
-import { DebugManager } from "./debug.ts";
+import { MEDIA } from "../lib/code/file-icons.ts";
+import { DebugManager, type Breakpoints, type Point } from "./debug.ts";
 import type { Desktop } from "./desktop.ts";
 import { LspManager } from "./lsp.ts";
+
+/** Breakpoints as the editor sends them. */
+const pointsFrom = (raw: unknown): Point[] => (Array.isArray(raw) ? raw : []).slice(0, 500).flatMap((x: unknown) => {
+  const p = (x ?? {}) as Partial<Point>;
+  const text = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 1000) : undefined);
+  return Number.isInteger(p.line) ? [{ line: p.line!, condition: text(p.condition), log: text(p.log), hits: Number.isInteger(p.hits) ? p.hits : undefined, off: p.off === true }] : [];
+});
 
 export type AgentState = {
   config: AgentConfig;
@@ -156,6 +164,12 @@ export function createHandler(state: AgentState) {
         }
         case "GET /fs/read":
           return json({ file: await ops.read(rootOf(q.get("root")), q.get("path"), actor) }, 200, cors);
+        case "GET /fs/media": {
+          if (actor !== "user") throw new FsError("forbidden", "Only you can preview files.", 403);
+          const m = await ops.media(rootOf(q.get("root")), q.get("path"), MEDIA);
+          // Never treated as a page, whatever is inside.
+          return new Response(m.bytes, { headers: { ...cors, "Content-Type": m.type, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'" } });
+        }
         case "GET /fs/files":
           return json(await ops.files(rootOf(q.get("root")), q.get("path") ?? "", Math.min(Number(q.get("max") ?? 5000) || 5000, 20_000)), 200, cors);
         case "GET /fs/search":
@@ -270,11 +284,19 @@ export function createHandler(state: AgentState) {
         const r = await handleComputer({ route, actor, q, body, config: state.config, save, approvals, browser: state.browser, desktop: state.desktop, ok: (data) => json(data, 200, cors) });
         if (r) return r;
       }
-      if (url.pathname.startsWith("/git/") || url.pathname.startsWith("/dev/")) {
+      if (url.pathname.startsWith("/cowork/")) {
+        // Background Cowork jobs belong to you, not to one folder.
+        if (actor !== "user") throw new FsError("forbidden", "Only you can manage Cowork jobs.", 403);
+        if (route === "GET /cowork/jobs") return json({ jobs: cowork.list() }, 200, cors);
+        const b = await body();
+        if (route === "POST /cowork/jobs") return json({ job: cowork.upsert({ id: typeof b.id === "string" ? b.id : undefined, title: String(b.title ?? "Task"), status: b.status as never, progress: typeof b.progress === "string" ? b.progress : undefined, result: typeof b.result === "string" ? b.result : undefined, error: typeof b.error === "string" ? b.error : undefined }) }, 200, cors);
+        if (route === "POST /cowork/cancel") return json({ job: cowork.cancel(String(b.id ?? "")) }, 200, cors);
+      }
+      if (/^\/(git|dev|lsp|debug)\//.test(url.pathname)) {
         // Git and dev servers act for the user (the agent uses the terminal, under its command policy).
         // The agent may read Git status and file versions; every change (stage, commit, branch, discard, restore) is yours.
         const agentReadable = route === "GET /git/status" || route === "GET /git/show";
-        if (actor !== "user" && !agentReadable) throw new FsError("forbidden", "Only you can use Source Control and the dev server directly.", 403);
+        if (actor !== "user" && !agentReadable) throw new FsError("forbidden", "Only you can use Source Control, the dev server, code help and the debugger directly.", 403);
         const b = req.method === "POST" ? await body() : {};
         const root = rootOf(req.method === "POST" ? b.root : q.get("root"));
         const paths = async (v: unknown) => {
@@ -288,6 +310,14 @@ export function createHandler(state: AgentState) {
           return out;
         };
         const ok = (data: unknown = { ok: true }) => json(data, 200, cors);
+        /** The place in a file a code-help request is about, with the text being edited (saved or not). */
+        const place = async () => {
+          const [rel] = await paths([b.path]);
+          const unsaved: Record<string, string> = {};
+          for (const [p, text] of Object.entries((b.unsaved ?? {}) as Record<string, unknown>)) if (typeof text === "string") unsaved[(await paths([p]))[0]] = text;
+          if (typeof b.content === "string") unsaved[rel] = b.content;
+          return { rel, unsaved, line: Number(b.line ?? 1), col: Number(b.col ?? 1) };
+        };
         switch (route) {
           case "GET /git/status":
             return ok(await git.status(root.path));
@@ -322,7 +352,8 @@ export function createHandler(state: AgentState) {
           }
           case "GET /git/show": {
             const [rel] = await paths([q.get("path")]);
-            return ok({ content: await git.show(root.path, rel, q.get("ref") === "index" ? "index" : "HEAD") });
+            const ref = q.get("ref") ?? "HEAD";
+            return ok({ content: await git.show(root.path, rel, actor === "user" || ref === "index" ? ref : "HEAD") });
           }
           case "POST /git/discard": {
             // Recoverable: a checkpoint first (tracked files), untracked files go to the trash.
@@ -416,30 +447,87 @@ export function createHandler(state: AgentState) {
             const [rel] = await paths([q.get("path")]);
             return ok({ lines: await git.blame(root.path, rel) });
           }
+          case "GET /git/commit-files":
+            return ok({ files: await git.commitFiles(root.path, q.get("hash") ?? "") });
+          case "GET /git/file-log": {
+            const [rel] = await paths([q.get("path")]);
+            return ok({ commits: await git.fileLog(root.path, rel) });
+          }
+          case "POST /git/stage-text": {
+            const [rel] = await paths([b.path]);
+            if (typeof b.content !== "string") throw new FsError("bad_request", "Provide the text to stage.");
+            await git.stageText(root.path, rel, b.content, typeof b.expect === "string" ? b.expect : null);
+            return ok();
+          }
+          case "GET /git/tags":
+            return ok({ tags: await git.tags(root.path) });
+          case "POST /git/tag-create":
+            await git.createTag(root.path, String(b.name ?? "").trim(), typeof b.commit === "string" && b.commit ? b.commit : "HEAD", String(b.message ?? ""));
+            await done("git_tag", root, { name: b.name });
+            return ok();
+          case "POST /git/tag-delete":
+            await git.deleteTag(root.path, String(b.name ?? ""));
+            await done("git_tag_delete", root, { name: b.name });
+            return ok();
+          case "POST /git/operation": {
+            const op = git.OPERATIONS.find((x) => x === b.op);
+            const action = (["start", "continue", "skip", "abort"] as const).find((x) => x === b.action);
+            if (!op || !action) throw new FsError("bad_request", "Unknown Git operation.");
+            const r = await git.operate(root.path, op, action, String(b.ref ?? ""));
+            await done(`git_${op}_${action}`, root, { ref: b.ref, conflicts: r.conflicts });
+            return ok(r);
+          }
           case "GET /git/log":
             return ok({ commits: await git.log(root.path, q.get("limit") ? Number(q.get("limit")) : 50) });
           case "POST /lsp/diagnostics": {
-            const [rel] = await paths([b.path]);
-            return ok({ diagnostics: await lsp.diagnostics(root.path, rel, typeof b.content === "string" ? b.content : undefined) });
+            const at = await place();
+            return ok({ diagnostics: await lsp.diagnostics(root.path, at.rel, at.unsaved) });
+          }
+          case "POST /lsp/hover": {
+            const at = await place();
+            return ok({ hover: await lsp.hover(root.path, at.rel, at.line, at.col, at.unsaved) });
+          }
+          case "POST /lsp/complete": {
+            const at = await place();
+            return ok(await lsp.complete(root.path, at.rel, at.line, at.col, at.unsaved));
+          }
+          case "POST /lsp/signature": {
+            const at = await place();
+            return ok({ signature: await lsp.signature(root.path, at.rel, at.line, at.col, at.unsaved) });
+          }
+          case "POST /lsp/organize-imports": {
+            const at = await place();
+            return ok({ edits: await lsp.organizeImports(root.path, at.rel, at.unsaved) });
           }
           case "POST /lsp/definition": {
-            const [rel] = await paths([b.path]);
-            return ok({ locations: await lsp.definition(root.path, rel, Number(b.line ?? 1), Number(b.col ?? 1), typeof b.content === "string" ? b.content : undefined) });
+            const at = await place();
+            return ok({ locations: await lsp.definition(root.path, at.rel, at.line, at.col, at.unsaved, b.kind === "type" || b.kind === "implementation" ? b.kind : "definition") });
+          }
+          case "POST /lsp/symbols": {
+            const unsaved = Object.fromEntries(Object.entries((b.unsaved ?? {}) as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+            return ok({ symbols: await lsp.symbols(root.path, String(b.query ?? "").slice(0, 200), unsaved) });
           }
           case "POST /lsp/references": {
-            const [rel] = await paths([b.path]);
-            return ok({ locations: await lsp.references(root.path, rel, Number(b.line ?? 1), Number(b.col ?? 1), typeof b.content === "string" ? b.content : undefined) });
+            const at = await place();
+            return ok({ locations: await lsp.references(root.path, at.rel, at.line, at.col, at.unsaved) });
           }
           case "POST /lsp/rename": {
-            const [rel] = await paths([b.path]);
+            const at = await place();
             const newName = String(b.newName ?? "").trim();
             if (!newName) throw new FsError("bad_request", "Provide a new name.");
-            return ok({ edits: await lsp.rename(root.path, rel, Number(b.line ?? 1), Number(b.col ?? 1), newName, typeof b.content === "string" ? b.content : undefined) });
+            return ok({ edits: await lsp.rename(root.path, at.rel, at.line, at.col, newName, at.unsaved) });
           }
           case "POST /debug/start": {
             const [rel] = await paths([b.path]);
-            const bps = Array.isArray(b.breakpoints) ? b.breakpoints.map(Number).filter(Number.isFinite) : [];
-            const snap = await debug.start(root.path, rel, bps);
+            const breakpoints: Breakpoints = {};
+            for (const [p, lines] of Object.entries((b.breakpoints ?? {}) as Record<string, unknown>)) {
+              if (Array.isArray(lines) && lines.length) breakpoints[(await paths([p]))[0]] = pointsFrom(lines);
+            }
+            const o = (b.options ?? {}) as Record<string, unknown>;
+            const strings = (v: unknown) => (Array.isArray(v) ? v.map(String).slice(0, 200) : []);
+            const cwd = typeof o.cwd === "string" && o.cwd ? (await paths([o.cwd]))[0] : "";
+            const env = Object.fromEntries(Object.entries((o.env ?? {}) as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+            const snap = await debug.start(root.path, rel, breakpoints, { args: strings(o.args), nodeArgs: strings(o.nodeArgs), cwd, env, stopOnEntry: o.stopOnEntry === true, stopOnError: o.stopOnError === "uncaught" || o.stopOnError === "all" ? o.stopOnError : undefined });
             await done("debug_start", root, { path: rel });
             return ok({ session: snap });
           }
@@ -449,15 +537,16 @@ export function createHandler(state: AgentState) {
             const op = b.op === "resume" || b.op === "stepOver" || b.op === "stepInto" || b.op === "stepOut" ? b.op : "resume";
             return ok({ session: await debug.action(String(b.id ?? ""), op) });
           }
+          case "POST /debug/breakpoints": {
+            const [rel] = await paths([b.path]);
+            await debug.setBreakpoints(String(b.id ?? ""), rel, pointsFrom(b.points));
+            return ok();
+          }
+          case "POST /debug/evaluate":
+            return ok(await debug.evaluate(String(b.id ?? ""), String(b.expression ?? "")).catch((e: Error) => ({ value: e.message, failed: true })));
           case "POST /debug/stop":
             debug.stop(String(b.id ?? ""));
             return ok({});
-          case "GET /cowork/jobs":
-            return ok({ jobs: cowork.list() });
-          case "POST /cowork/jobs":
-            return ok({ job: cowork.upsert({ id: typeof b.id === "string" ? b.id : undefined, title: String(b.title ?? "Task"), status: b.status as never, progress: typeof b.progress === "string" ? b.progress : undefined, result: typeof b.result === "string" ? b.result : undefined, error: typeof b.error === "string" ? b.error : undefined }) });
-          case "POST /cowork/cancel":
-            return ok({ job: cowork.cancel(String(b.id ?? "")) });
           case "GET /dev/project":
             return ok(await detectProject(root.path));
           case "GET /dev/status":

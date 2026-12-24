@@ -7,6 +7,8 @@ import type { Encoding } from "@/local/protocol";
 import { LocalError, type LocalClient } from "../local/client";
 import { subscribeRoot } from "../local/watch";
 import { readWorkspace, subscribeWorkspaces, updateWorkspace } from "../workspace";
+import type { EditorsSession, SavedTab } from "./session";
+import { isSensitive } from "@/local/secrets";
 import { detectLanguage, textHash, type LanguageId } from "./text";
 
 export type Loaded = { content: string | null; version: string; binary?: boolean; encoding?: Encoding; bom?: boolean };
@@ -39,6 +41,7 @@ export type TabInfo = {
   binary: boolean;
   loading: boolean;
   saving: boolean;
+  pinned?: boolean; // kept at the front, and left open by "close others", "close saved" and "close all"
   error?: string;
 };
 
@@ -56,6 +59,10 @@ export class Editors<S> {
   private snap: Snapshot = { tabs: [], active: null, version: 0 };
   private off: () => void = () => {};
   readonly scroll = new Map<string, { top: number; left: number }>();
+  private closed: string[] = []; // recently closed files, latest last
+  private held = new Map<string, NonNullable<SavedTab["draft"]>>(); // restored unsaved text whose file can't be read yet
+  /** Called after anything worth remembering changed: tabs, pins or text. */
+  onChange: () => void = () => {};
   private autoSaveMs = 0; // 0: off (as in VS Code); otherwise save this long after typing stops
   reveal: { path: string; line: number; column?: number; seq: number } | null = null;
 
@@ -91,6 +98,7 @@ export class Editors<S> {
   private emit() {
     this.snap = { tabs: this.tabs.map((t) => ({ ...t })), active: this.active, version: this.snap.version + 1 };
     this.listeners.forEach((fn) => fn());
+    this.onChange();
   }
   private patch(path: string, change: Partial<TabInfo>) {
     this.tabs = this.tabs.map((t) => (t.path === path ? { ...t, ...change } : t));
@@ -103,6 +111,11 @@ export class Editors<S> {
     return this.backend.kind;
   }
   state = (path: string) => this.states.get(path);
+  /** The open file's text exactly as it would be saved (its line endings included). */
+  text = (path: string) => {
+    const s = this.states.get(path);
+    return s === undefined ? null : this.adapter.text(s);
+  };
   tab = (path: string) => this.tabs.find((t) => t.path === path);
   activePath = () => this.active;
   dirtyPaths = () => this.tabs.filter((t) => t.dirty).map((t) => t.path);
@@ -111,16 +124,23 @@ export class Editors<S> {
 
   // ------------------------------------------------------------ tabs
 
-  async open(path: string, at?: { line: number; column?: number }) {
+  /** `quiet`: another group shows it, so the first group keeps its own active tab. */
+  async open(path: string, at?: { line: number; column?: number }, quiet = false) {
     if (at) this.reveal = { path, ...at, seq: (this.reveal?.seq ?? 0) + 1 };
     if (this.tabs.some((t) => t.path === path)) {
-      this.active = path;
+      if (!quiet) this.active = path;
       this.emit();
       return;
     }
-    this.tabs = [...this.tabs, { path, language: detectLanguage(path), dirty: false, conflict: false, deleted: false, binary: false, loading: true, saving: false }];
-    this.active = path;
+    this.tabs = [...this.tabs, this.blank(path)];
+    if (!quiet || !this.active) this.active = path;
     this.emit();
+    await this.load(path);
+  }
+
+  private blank = (path: string): TabInfo => ({ path, language: detectLanguage(path), dirty: false, conflict: false, deleted: false, binary: false, loading: true, saving: false });
+
+  private async load(path: string) {
     try {
       const f = await this.backend.read(path);
       if (!this.tab(path)) return; // closed while loading
@@ -129,7 +149,67 @@ export class Editors<S> {
       this.patch(path, { loading: false, binary: !!f.binary, language: detectLanguage(path, f.content?.slice(0, 200).split("\n")[0]) });
     } catch (e) {
       this.patch(path, { loading: false, error: e instanceof NotFound ? `${path} does not exist.` : (e as Error).message });
+      return e instanceof NotFound ? "missing" : "error";
     }
+    this.applyDraft(path);
+  }
+
+  // ------------------------------------------------------------ remembering what was open
+
+  /** The open tabs, pins and unsaved text, to bring back later. Credential files keep their tab but never their text. */
+  session(): EditorsSession {
+    return {
+      active: this.active,
+      tabs: this.tabs.map((t): SavedTab => {
+        const state = this.states.get(t.path);
+        const draft = t.dirty && state && !isSensitive(t.path) ? { text: this.adapter.text(state), base: t.deleted ? null : (this.saved.get(t.path)?.version ?? null) } : this.held.get(t.path);
+        return { path: t.path, ...(t.pinned ? { pinned: true } : {}), ...(draft ? { draft } : {}) };
+      }),
+    };
+  }
+
+  /** Reopens a remembered session. Files opened meanwhile stay open and active. */
+  async restore(s: EditorsSession) {
+    const before = this.active;
+    const back = s.tabs.filter((t) => !this.tab(t.path));
+    if (!back.length) return;
+    for (const t of back) if (t.draft) this.held.set(t.path, t.draft);
+    this.tabs = [...back.map((t) => ({ ...this.blank(t.path), pinned: t.pinned })), ...this.tabs].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+    this.active = before ?? (s.active && this.tab(s.active) ? s.active : this.tabs[0].path);
+    this.emit();
+    await Promise.all(back.map(async ({ path }) => {
+      if ((await this.load(path)) !== "missing") return;
+      const draft = this.held.get(path);
+      if (!draft) return this.close(path, true); // deleted meanwhile, nothing to lose
+      this.held.delete(path);
+      this.states.set(path, this.adapter.create(path, draft.text));
+      this.saved.set(path, { content: null, version: "" });
+      this.patch(path, { error: undefined, deleted: true, dirty: true });
+    }));
+  }
+
+  /** Puts restored unsaved text into a file that has just been read; if the file changed meanwhile, that is a conflict. */
+  private applyDraft(path: string) {
+    const draft = this.held.get(path);
+    const state = this.states.get(path);
+    const saved = this.saved.get(path);
+    if (!draft || !state || !saved) return;
+    this.held.delete(path);
+    if (this.adapter.equals(state, draft.text)) return;
+    this.states.set(path, this.adapter.replace(state, draft.text));
+    this.patch(path, { dirty: true, conflict: draft.base !== saved.version });
+  }
+
+  /** Pinned tabs sit at the front. */
+  pin(path: string, on: boolean) {
+    this.tabs = this.tabs.map((t) => (t.path === path ? { ...t, pinned: on } : t)).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+    this.emit();
+  }
+
+  /** Opens the file closed last again. */
+  async reopen() {
+    const path = this.closed.pop();
+    if (path) await this.open(path);
   }
 
   activate(path: string) {
@@ -155,6 +235,8 @@ export class Editors<S> {
     this.states.delete(path);
     this.saved.delete(path);
     this.scroll.delete(path);
+    this.held.delete(path);
+    if (!tab.deleted && !tab.error) this.closed = [...this.closed.filter((p) => p !== path), path].slice(-20);
     clearTimeout(this.timers.get(path));
     if (this.active === path) this.active = this.tabs[Math.min(i, this.tabs.length - 1)]?.path ?? null;
     this.emit();
@@ -162,7 +244,7 @@ export class Editors<S> {
   }
 
   closeSaved() {
-    for (const t of [...this.tabs]) if (!t.dirty) this.close(t.path);
+    for (const t of [...this.tabs]) if (!t.dirty && !t.pinned) this.close(t.path);
   }
 
   // ------------------------------------------------------------ editing and saving
@@ -180,6 +262,7 @@ export class Editors<S> {
     if (!tab || !saved) return;
     const dirty = tab.deleted || saved.content === null || !this.adapter.equals(state, saved.content);
     if (dirty !== tab.dirty) this.patch(path, { dirty });
+    else this.onChange();
     clearTimeout(this.timers.get(path));
     if (dirty && this.autoSaveMs && !tab.conflict) this.timers.set(path, setTimeout(() => void this.save(path), this.autoSaveMs));
   }
@@ -281,13 +364,21 @@ export class Editors<S> {
 
   /** Checks open files against the disk (when change events are not available). */
   async recheck() {
-    for (const t of this.tabs) await this.external(t.path, "change");
+    for (const t of this.tabs) {
+      if (t.error && !this.saved.has(t.path)) { // couldn't be read before (the service was off): try again
+        const f = await this.backend.read(t.path).catch(() => null);
+        if (f) {
+          this.patch(t.path, { error: undefined });
+          await this.load(t.path);
+        }
+      } else await this.external(t.path, "change");
+    }
   }
 
   /** The Explorer renamed a file or folder. */
   renamed(from: string, to: string) {
     const move = (p: string) => (p === from ? to : p.startsWith(from + "/") ? to + p.slice(from.length) : p);
-    for (const map of [this.states, this.saved, this.scroll] as Map<string, unknown>[]) {
+    for (const map of [this.states, this.saved, this.scroll, this.held] as Map<string, unknown>[]) {
       for (const [k, v] of [...map]) {
         if (move(k) !== k) {
           map.delete(k);

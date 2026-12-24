@@ -26,10 +26,14 @@ An AI workspace with three modes (Chat, Cowork and Code) that runs NVIDIA, Gemin
 - You review its changes as diffs. Checkpoints let you rewind its work without losing your own edits.
 - Permission modes: ask, plan or auto.
 - A full IDE view:
-  - **Editing:** tabs, split editors, breadcrumbs, find and replace, Quick Open, a command palette, and keyboard shortcuts you can change.
+  - **Editing:** tabs, split editors, sticky headings, coloured brackets, line tools, find and replace, a command palette, and keyboard shortcuts you can change.
+  - **Navigation:** outline, peek, symbols across the project, implementations, and jumping from problem to problem.
+  - **Languages:** full help for JavaScript and TypeScript (through the local service), and for HTML, CSS and JSON with Emmet, right in the browser. Help for `package.json` and `tsconfig.json` loads their descriptions from schemastore.org.
   - **Files:** an explorer that can open several folders at once and lists recent projects.
-  - **Development tools:** a real terminal, Git, language servers, debugging, tasks and tests, and a merge editor.
+  - **Development tools:** a real terminal with search, Git (staging by line, merge, rebase, tags, file history), a Node.js debugger with conditional breakpoints and log points, tasks and tests.
+  - **Project files:** reads `.vscode/settings.json`, `tasks.json`, `launch.json` and `.code-workspace` files. Markdown, SVG, images, sound and video have a preview.
   - **AI help:** inline suggestions, plus Fix, Improve and Optimize actions.
+  - **Extensions:** themes, snippets and keymaps made for VS Code, from Open VSX or a `.vsix` file. Their code is never run, so extensions that need it (language packs, linters) don't work.
 
 ### Models
 - **NVIDIA:** every chat model in NVIDIA's catalog runs on the server's key, so users don't enter one.
@@ -65,9 +69,9 @@ An AI workspace with three modes (Chat, Cowork and Code) that runs NVIDIA, Gemin
    npm run local
    ```
 2. Paste the access token it prints into **Settings › This computer**.
-3. If the app runs on a port other than 3000, allow that address when starting the service:
+3. If you open DevSpace at another address (your own deployment, or another port), allow it once when starting the service. DevSpace shows the exact command under **Open folder**:
    ```bash
-   npm run local -- --origin http://localhost:3001
+   npm run local -- --origin https://your-devspace.example
    ```
 
 ### Local models with Ollama

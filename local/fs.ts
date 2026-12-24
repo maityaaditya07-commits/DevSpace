@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { homeDir, type RootConfig } from "./config.ts";
 import { FsError, isIgnored, isInside, isSensitive, resolveIn } from "./paths.ts";
-import { MAX_READ_BYTES, type Actor, type Encoding, type Entry, type FileData } from "./protocol.ts";
+import { MAX_MEDIA_BYTES, MAX_READ_BYTES, type Actor, type Encoding, type Entry, type FileData } from "./protocol.ts";
 
 const MAX_LIST = 5000;
 const MAX_SEARCH_FILE = 1_000_000;
@@ -89,6 +89,18 @@ export async function read(root: RootConfig, input: unknown, actor: Actor): Prom
   if (st.size > MAX_READ_BYTES) throw new FsError("too_large", `${r.rel} is ${(st.size / 1e6).toFixed(1)} MB; files over ${MAX_READ_BYTES / 1e6} MB are not opened.`, 413);
   const bytes = await fs.readFile(r.abs);
   return { path: r.rel, ...decode(bytes), size: st.size, mtime: st.mtimeMs, hash: hash(bytes) };
+}
+
+/** The bytes of a picture, sound or video, for you to look at. Other files are refused, so this is no way around `read`. */
+export async function media(root: RootConfig, input: unknown, types: Record<string, string>): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string }> {
+  const r = await resolveIn(root.path, input);
+  const type = types[path.extname(r.rel).slice(1).toLowerCase()];
+  if (!type) throw new FsError("not_media", `${r.rel} is not a picture, sound or video.`, 415);
+  if (!r.exists) throw new FsError("not_found", `${r.rel} does not exist.`, 404);
+  const st = await fs.stat(r.abs);
+  if (!st.isFile()) throw new FsError("is_dir", `${r.rel} is not a file.`);
+  if (st.size > MAX_MEDIA_BYTES) throw new FsError("too_large", `${r.rel} is ${(st.size / 1e6).toFixed(0)} MB; files over ${MAX_MEDIA_BYTES / 1e6} MB are not previewed.`, 413);
+  return { bytes: new Uint8Array(await fs.readFile(r.abs)), type };
 }
 
 async function* walk(root: RootConfig, start: string, budget: { files: number; until: number }): AsyncGenerator<{ rel: string; abs: string; size: number }> {

@@ -8,13 +8,13 @@ export type ShellResult = ShellState & { out: string; ok: boolean; clear?: boole
 const UNAVAILABLE = ["npm", "npx", "yarn", "pnpm", "bun", "pip", "pip3", "python", "python3", "curl", "wget", "sudo", "apt", "brew"];
 
 export const HELP = `Browser shell. Commands:
-  ls cat head tail wc grep find tree pwd cd echo touch rm mv cp mkdir
+  ls cat head tail wc grep sort uniq find tree pwd cd echo touch rm mv cp mkdir
   node <file.js>      run JavaScript in a sandbox (console output shown here)
   git init|status|add|commit|diff|log|branch
   open <file>         open a file (HTML opens the preview)
   clear               clear the screen
-Use > and >> to write output to a file, and && to chain commands.
-Real npm/python are not available in the browser.`;
+Use | to pass output on, > and >> to write it to a file, and && || ; to chain commands.
+npm, python and other programs need a real folder: Sessions › Open Folder.`;
 
 const resolve = (cwd: string, path: string) => {
   const parts = (path.startsWith("/") ? [] : cwd.split("/").filter(Boolean)).concat(path.split("/"));
@@ -28,7 +28,64 @@ const resolve = (cwd: string, path: string) => {
 };
 const isDir = (files: Files, path: string) => path === "" || Object.keys(files).some((f) => f.startsWith(path + "/"));
 const under = (files: Files, dir: string) => Object.keys(files).filter((f) => !dir || f.startsWith(dir + "/"));
-const tokenize = (cmd: string) => [...cmd.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+type Command = { argv: string[]; redirect?: { path: string; append: boolean } };
+type Pipeline = { when: ";" | "&&" | "||"; commands: Command[] };
+
+/** Splits a line into pipelines of commands. Operators inside quotes are plain text. A string is a syntax error. */
+function parse(line: string): Pipeline[] | string {
+  const words: { text: string; op: boolean }[] = [];
+  let word: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"' || c === "'") {
+      const end = line.indexOf(c, i + 1);
+      if (end < 0) return `syntax error: missing closing ${c}`;
+      word = (word ?? "") + line.slice(i + 1, end);
+      i = end;
+      continue;
+    }
+    const op = /^(&&|\|\||>>|[|;>])/.exec(line.slice(i))?.[0];
+    if (op || /\s/.test(c)) {
+      if (word !== null) words.push({ text: word, op: false });
+      word = null;
+      if (op) {
+        words.push({ text: op, op: true });
+        i += op.length - 1;
+      }
+    } else word = (word ?? "") + c;
+  }
+  if (word !== null) words.push({ text: word, op: false });
+
+  const out: Pipeline[] = [];
+  let command: Command = { argv: [] };
+  let pipeline: Pipeline = { when: ";", commands: [] };
+  const endCommand = () => {
+    if (!command.argv.length) return false;
+    pipeline.commands.push(command);
+    command = { argv: [] };
+    return true;
+  };
+  for (let i = 0; i < words.length; i++) {
+    const { text, op } = words[i];
+    if (!op) command.argv.push(text);
+    else if (text === ">" || text === ">>") {
+      const target = words[++i];
+      if (!target || target.op) return `syntax error: missing file after ${text}`;
+      command.redirect = { path: target.text, append: text === ">>" };
+    } else {
+      if (!endCommand()) return `syntax error near ${text}`;
+      if (text === "|") {
+        if (!words[i + 1]) return "syntax error: missing command after |";
+        continue;
+      }
+      out.push(pipeline);
+      if (!words[i + 1] && text !== ";") return `syntax error: missing command after ${text}`;
+      pipeline = { when: text as Pipeline["when"], commands: [] };
+    }
+  }
+  if (endCommand() || pipeline.commands.length) out.push(pipeline);
+  return out;
+}
 const flags = (args: string[]) => ({ flags: args.filter((a) => /^-\w+$/.test(a)).join(""), rest: args.filter((a) => !/^-\w+$/.test(a)) });
 const glob = (pattern: string) => new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
 
@@ -100,9 +157,10 @@ export async function checkSyntax(code: string): Promise<string | null> {
   return r.failed ? r.output || "Could not check the syntax." : null;
 }
 
-type Step = { out: string; ok?: boolean; files?: Files; git?: Git; cwd?: string; clear?: boolean; open?: string };
+type Step = { out: string; note?: boolean; /* a remark for people, not output to pass on */ ok?: boolean; files?: Files; git?: Git; cwd?: string; clear?: boolean; open?: string };
 
-async function exec(argv: string[], st: ShellState): Promise<Step> {
+/** `input`: what the command before a | printed. */
+async function exec(argv: string[], st: ShellState, input?: string): Promise<Step> {
   const [cmd, ...args] = argv;
   const { files, cwd } = st;
   const { flags: f, rest } = flags(args);
@@ -133,34 +191,58 @@ async function exec(argv: string[], st: ShellState): Promise<Step> {
       return { out: [...names].filter((n) => f.includes("a") || !n.startsWith(".")).sort().join("\n") };
     }
     case "cat": {
-      if (!rest.length) return { out: "cat: missing file", ok: false };
+      if (!rest.length) return input !== undefined ? { out: input } : { out: "cat: missing file", ok: false };
       const parts: string[] = [];
       for (const p of rest) {
         if (read(p) === undefined) return missing(p);
         parts.push(read(p));
       }
-      return { out: parts.join("\n") };
+      return { out: parts.map((t) => t.replace(/\n$/, "")).join("\n") };
     }
     case "head":
     case "tail": {
-      const n = Number(args[args.indexOf("-n") + 1]) || 10;
-      const file = rest.filter((r) => r !== String(n)).pop() ?? "";
-      if (read(file) === undefined) return missing(file);
-      const lines = read(file).split("\n");
+      const at = args.indexOf("-n");
+      const n = Number(at >= 0 ? args[at + 1] : /^-(\d+)$/.exec(args[0] ?? "")?.[1]) || 10;
+      const file = args.filter((a, i) => !a.startsWith("-") && (at < 0 || i !== at + 1)).pop();
+      const text = file === undefined ? input : read(file);
+      if (text === undefined) return missing(file ?? "");
+      const lines = text.replace(/\n$/, "").split("\n");
       return { out: (cmd === "head" ? lines.slice(0, n) : lines.slice(-n)).join("\n") };
     }
     case "wc": {
       const file = rest[0] ?? "";
-      if (read(file) === undefined) return missing(file);
-      const text = read(file);
+      const text = file ? read(file) : input;
+      if (text === undefined) return missing(file);
+      if (f.includes("l")) return { out: String(text ? text.replace(/\n$/, "").split("\n").length : 0) };
       return { out: `${text.split("\n").length} lines ${text.split(/\s+/).filter(Boolean).length} words ${text.length} chars ${file}` };
+    }
+    case "sort":
+    case "uniq": {
+      const text = rest[0] ? read(rest[0]) : input;
+      if (text === undefined) return missing(rest[0] ?? "");
+      const lines = text.replace(/\n$/, "").split("\n");
+      if (cmd === "uniq") return { out: lines.filter((l, i) => l !== lines[i - 1]).join("\n") };
+      lines.sort(f.includes("n") ? (a, b) => (parseFloat(a) || 0) - (parseFloat(b) || 0) : undefined);
+      return { out: (f.includes("r") ? lines.reverse() : lines).join("\n") };
     }
     case "touch": {
       const next = { ...files };
       for (const p of rest) if (!(at(p) in next)) next[at(p)] = "";
       return { out: "", files: next };
     }
-    case "mkdir": return { out: "(folders appear automatically when a file is written inside them)" };
+    case "mkdir": {
+      if (!rest.length) return { out: "mkdir: missing folder name", ok: false };
+      const next = { ...files };
+      for (const p of rest) {
+        const path = at(p);
+        if (path in files || isDir(files, path)) {
+          if (f.includes("p") && !(path in files)) continue;
+          return { out: `mkdir: ${p}: File exists`, ok: false };
+        }
+        next[`${path}/.gitkeep`] = ""; // browser sessions only store files, so an empty folder holds this one
+      }
+      return { out: "", files: next };
+    }
     case "rm": {
       const next = { ...files };
       for (const p of rest) {
@@ -175,15 +257,29 @@ async function exec(argv: string[], st: ShellState): Promise<Step> {
     case "cp": {
       const [from, to] = rest;
       if (!from || !to) return { out: `${cmd}: need a source and a destination`, ok: false };
-      if (read(from) === undefined) return missing(from);
-      const next = { ...files, [at(to)]: read(from) };
-      if (cmd === "mv") delete next[at(from)];
+      const source = at(from);
+      const folder = read(from) === undefined && isDir(files, source);
+      if (read(from) === undefined && !folder) return missing(from);
+      if (folder && cmd === "cp" && !/r/i.test(f)) return { out: `cp: ${from} is a folder (use cp -r)`, ok: false };
+      // Into an existing folder it keeps its name; otherwise the destination is the new name.
+      const target = isDir(files, at(to)) ? resolve(at(to), source.split("/").pop()!) : at(to);
+      if (target === source) return { out: "" };
+      if (folder && target.startsWith(`${source}/`)) return { out: `${cmd}: ${from} can't go inside itself`, ok: false };
+      const next = { ...files };
+      for (const p of folder ? under(files, source) : [source]) {
+        next[target + p.slice(source.length)] = files[p];
+        if (cmd === "mv") delete next[p];
+      }
       return { out: "", files: next };
     }
     case "grep": {
       const [pattern, ...targets] = rest;
       if (!pattern) return { out: "grep: missing pattern", ok: false };
       const needle = f.includes("i") ? pattern.toLowerCase() : pattern;
+      if (!targets.length && input !== undefined) {
+        const hits = input.split("\n").filter((l) => (f.includes("i") ? l.toLowerCase() : l).includes(needle) !== f.includes("v"));
+        return hits.length ? { out: hits.join("\n") } : { out: "(no matches)", note: true };
+      }
       const paths = targets.length ? targets.flatMap((t) => (files[at(t)] !== undefined ? [at(t)] : under(files, at(t)))) : under(files, cwd);
       const hits: string[] = [];
       for (const p of paths) {
@@ -191,7 +287,7 @@ async function exec(argv: string[], st: ShellState): Promise<Step> {
           if ((f.includes("i") ? line.toLowerCase() : line).includes(needle)) hits.push(`${p}:${i + 1}: ${line.trim()}`);
         });
       }
-      return { out: hits.join("\n") || "(no matches)" };
+      return hits.length ? { out: hits.join("\n") } : { out: "(no matches)", note: true };
     }
     case "find": {
       const name = args[args.indexOf("-name") + 1];
@@ -227,7 +323,7 @@ async function exec(argv: string[], st: ShellState): Promise<Step> {
     }
     case "git": return git(rest, args, st);
     default:
-      if (UNAVAILABLE.includes(cmd)) return { out: `${cmd}: not available in the browser sandbox. You can run JavaScript with node <file.js>.`, ok: false };
+      if (UNAVAILABLE.includes(cmd)) return { out: `${cmd}: this session lives in the browser, where only JavaScript runs (node <file.js>). To use ${cmd}, open a real folder: Sessions › Open Folder.`, ok: false };
       return { out: `${cmd}: command not found (try help)`, ok: false };
   }
 }
@@ -262,53 +358,50 @@ function git(rest: string[], args: string[], st: ShellState): Step {
 }
 
 // Allow-list of commands that never change files or git state. Keep it in step with exec() when adding commands.
-const READ_ONLY = new Set(["ls", "cat", "head", "tail", "wc", "grep", "find", "tree", "pwd", "cd", "echo", "help", "date", "whoami", "clear", "open", "node", ...UNAVAILABLE]);
+const READ_ONLY = new Set(["ls", "cat", "head", "tail", "wc", "grep", "sort", "uniq", "find", "tree", "pwd", "cd", "echo", "help", "date", "whoami", "clear", "open", "node", ...UNAVAILABLE]);
 const READ_ONLY_GIT = new Set(["status", "log", "diff", "branch"]);
 
 /** True when every command in the line only reads the workspace (no writes, deletes, redirects or git changes). */
 export function isReadOnly(line: string): boolean {
-  return line.split("&&").every((part) => {
-    const argv = tokenize(part.trim());
-    if (!argv.length) return true;
-    if (argv.includes(">") || argv.includes(">>")) return false;
+  const pipelines = parse(line);
+  if (typeof pipelines === "string") return false;
+  return pipelines.every((p) => p.commands.every(({ argv, redirect }) => {
+    if (redirect) return false;
     const [cmd, ...args] = argv;
     if (cmd === "git") return READ_ONLY_GIT.has(flags(args).rest[0] ?? "");
     return READ_ONLY.has(cmd);
-  });
+  }));
 }
 
-/** Runs one command line (with && chains and > / >> redirects) against the workspace state. */
+/** Runs one command line (pipes, redirects, && || and ;) against the workspace state. */
 export async function runShell(line: string, start: ShellState): Promise<ShellResult> {
+  const pipelines = parse(line);
+  if (typeof pipelines === "string") return { ...start, out: pipelines, ok: false };
   let st = start;
-  let out = "";
+  const out: string[] = [];
   let ok = true;
   let clear = false;
   let open: string | undefined;
 
-  for (const part of line.split("&&")) {
-    let argv = tokenize(part.trim());
-    if (!argv.length) continue;
-    let redirect: { path: string; append: boolean } | null = null;
-    const r = argv.findIndex((a) => a === ">" || a === ">>");
-    if (r >= 0) {
-      if (!argv[r + 1]) return { ...st, out: "syntax error: missing file after >", ok: false };
-      redirect = { path: resolve(st.cwd, argv[r + 1]), append: argv[r] === ">>" };
-      argv = argv.slice(0, r);
-    }
-    const step = await exec(argv, st);
-    st = { files: step.files ?? st.files, git: step.git ?? st.git, cwd: step.cwd ?? st.cwd };
-    if (step.clear) clear = true;
-    if (step.open) open = step.open;
-    if (redirect) {
-      const prev = redirect.append ? (st.files[redirect.path] ?? "") : "";
-      st = { ...st, files: { ...st.files, [redirect.path]: prev + step.out + "\n" } };
-    } else if (step.out) {
-      out += (out ? "\n" : "") + step.out;
-    }
-    if (step.ok === false) {
-      ok = false;
-      break;
+  for (const { when, commands } of pipelines) {
+    if ((when === "&&" && !ok) || (when === "||" && ok)) continue;
+    let input: string | undefined;
+    for (const [i, { argv, redirect }] of commands.entries()) {
+      const step = await exec(argv, st, input);
+      st = { files: step.files ?? st.files, git: step.git ?? st.git, cwd: step.cwd ?? st.cwd };
+      ok = step.ok !== false;
+      if (step.clear) clear = true;
+      if (step.open) open = step.open;
+      const passed = step.note ? "" : step.out;
+      if (redirect && ok) {
+        const path = resolve(st.cwd, redirect.path);
+        st = { ...st, files: { ...st.files, [path]: (redirect.append ? (st.files[path] ?? "") : "") + (passed ? `${passed}\n` : "") } };
+        input = "";
+      } else if (!ok || i === commands.length - 1) {
+        if (step.out) out.push(step.out);
+        if (!ok) break;
+      } else input = passed;
     }
   }
-  return { ...st, out, ok, clear, open };
+  return { ...st, out: out.join("\n"), ok, clear, open };
 }

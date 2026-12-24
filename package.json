@@ -33,14 +33,19 @@
     "@lucasmarkes/hairline": "^0.5.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.1",
+    "emmet": "^2.4.11",
     "katex": "^0.16.47",
     "next": "16.5.1",
+    "prettier": "^3.10.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
-    "remark-math": "^6.0.0"
+    "remark-math": "^6.0.0",
+    "vscode-css-languageservice": "^6.3.10",
+    "vscode-html-languageservice": "^5.6.2",
+    "vscode-json-languageservice": "^5.7.2"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

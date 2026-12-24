@@ -180,10 +180,12 @@ export async function switchBranch(root: string, name: string, opts: { create?: 
   }
 }
 
-/** A file as it is in HEAD ("HEAD") or the staging area ("index"). null when it doesn't exist there. */
-export async function show(root: string, rel: string, ref: "HEAD" | "index"): Promise<string | null> {
+const COMMIT = /^[0-9a-f]{7,40}\^?$/;
+/** A file as it is in HEAD, the staging area ("index") or a commit (its hash; with ^, the commit before). null when it isn't there. */
+export async function show(root: string, rel: string, ref: string): Promise<string | null> {
   await need(root);
-  const r = await git(root, ["show", ref === "index" ? `:./${rel}` : `HEAD:./${rel}`], { allowFail: true });
+  if (ref !== "HEAD" && ref !== "index" && !COMMIT.test(ref)) throw new FsError("bad_request", "Unknown version.");
+  const r = await git(root, ["show", ref === "index" ? `:./${rel}` : `${ref}:./${rel}`], { allowFail: true });
   return r.code ? null : r.stdout;
 }
 
@@ -391,6 +393,17 @@ export async function blame(root: string, rel: string): Promise<GitBlameLine[]> 
   return out;
 }
 
+/** The files one commit changed (a merge: compared with its first parent). Paths are relative to the folder. */
+export async function commitFiles(root: string, hash: string): Promise<{ path: string; change: "A" | "D" | "M" }[]> {
+  await need(root);
+  if (!COMMIT.test(hash) || hash.endsWith("^")) throw new FsError("bad_request", "Unknown commit.");
+  const r = await git(root, ["show", "--first-parent", "-m", "--no-renames", "--relative", "--name-status", "--format=", "-z", hash]);
+  const parts = r.stdout.split("\0").map((x) => x.trim()).filter(Boolean);
+  const out: { path: string; change: "A" | "D" | "M" }[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ path: parts[i + 1], change: parts[i] === "A" || parts[i] === "D" ? parts[i] as "A" | "D" : "M" });
+  return out;
+}
+
 export async function log(root: string, limit = 50): Promise<GitCommit[]> {
   if (!(await repoInfo(root))) return [];
   const r = await git(root, ["log", `--max-count=${Math.min(Math.max(1, limit), 200)}`, "--format=%H%x00%h%x00%P%x00%an%x00%at%x00%D%x00%s"], { allowFail: true });
@@ -406,5 +419,101 @@ export async function log(root: string, limit = 50): Promise<GitCommit[]> {
       refs: refs ? refs.split(",").map((x) => x.trim()).filter(Boolean) : [],
       subject: subject ?? "",
     };
+  });
+}
+
+// ---------------------------------------------------------------- staging parts of a file
+
+/** Stages exactly this text for a tracked file. `expect` is the staged text the choice was based on: anything else is refused. */
+export async function stageText(root: string, rel: string, content: string, expect: string | null) {
+  const { prefix } = await need(root);
+  const entry = /^(\d{6}) [0-9a-f]+ 0\t/.exec((await git(root, ["ls-files", "-s", "--", rel])).stdout);
+  if (/[\0\uFFFD]/.test(content)) throw new FsError("not_text", "This file is not plain UTF-8 text, so it can only be staged as a whole.", 409);
+  if (entry && !entry[1].startsWith("100")) throw new FsError("not_text", "A link can only be staged as a whole.", 409);
+  if (!entry) throw new FsError("bad_request", "Stage the whole file first: Git doesn't track it yet, or it has a conflict.", 409);
+  if ((await show(root, rel, "index")) !== expect) throw new FsError("changed", "The staged version changed meanwhile. Look at the changes again.", 409);
+  const blob = (await git(root, ["hash-object", "-w", "--stdin"], { input: content })).stdout.trim();
+  await git(root, ["update-index", "--cacheinfo", `${entry[1]},${blob},${prefix}${rel}`]);
+}
+
+// ---------------------------------------------------------------- tags
+
+export type GitTag = { name: string; commit: string; at: number; message: string };
+
+export async function tags(root: string): Promise<GitTag[]> {
+  await need(root);
+  const r = await git(root, ["for-each-ref", "--sort=-creatordate", "--count=200", "--format=%(refname:strip=2)%00%(objectname:short)%00%(*objectname:short)%00%(creatordate:unix)%00%(contents:subject)", "refs/tags"]);
+  return r.stdout.split("\n").filter(Boolean).map((line) => {
+    const [name, own, target, at, message] = line.split("\0");
+    return { name, commit: target || own, at: Number(at) * 1000, message: target ? message : "" };
+  });
+}
+
+/** A name for a commit. With a message it is an annotated tag. */
+export async function createTag(root: string, name: string, commit = "HEAD", message = "") {
+  await need(root);
+  if (!name || name.startsWith("-") || (await git(root, ["check-ref-format", `refs/tags/${name}`], { allowFail: true })).code) throw new FsError("bad_request", `"${name}" is not a valid tag name.`);
+  const at = await commitOf(root, commit);
+  await git(root, message.trim() ? ["tag", "-a", "-F", "-", name, at] : ["tag", name, at], { input: message.trim() || undefined });
+}
+
+export async function deleteTag(root: string, name: string) {
+  await need(root);
+  if (!name || name.startsWith("-")) throw new FsError("bad_request", "Unknown tag.");
+  await git(root, ["tag", "-d", name]);
+}
+
+/** The full hash of a branch, tag or commit. */
+async function commitOf(root: string, ref: string): Promise<string> {
+  if (!ref || ref.startsWith("-")) throw new FsError("bad_request", "Choose a branch or a commit.");
+  const r = await git(root, ["rev-parse", "--verify", "-q", "--end-of-options", `${ref}^{commit}`], { allowFail: true });
+  if (r.code) throw new FsError("not_found", `"${ref}" is not a branch or commit here.`, 404);
+  return r.stdout.trim().split("\n").pop()!;
+}
+
+// ---------------------------------------------------------------- merge, rebase, cherry-pick, revert
+
+export const OPERATIONS = ["merge", "rebase", "cherry-pick", "revert"] as const;
+export type Operation = (typeof OPERATIONS)[number];
+const QUIET = { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" }; // keep the messages Git proposes
+
+/** Starts one, or carries it on after conflicts. `conflicts`: it is waiting for you to resolve files. */
+export async function operate(root: string, op: Operation, action: "start" | "continue" | "skip" | "abort", ref = ""): Promise<{ conflicts: boolean; output: string }> {
+  await need(root);
+  let args: string[];
+  if (action === "start") {
+    const commit = await commitOf(root, ref);
+    const parents = (await git(root, ["rev-list", "--parents", "-n", "1", commit])).stdout.trim().split(" ").length - 1;
+    // A merge names the branch, so its message does too.
+    args = op === "merge" ? ["merge", "--no-edit", ref] : op === "rebase" ? ["rebase", commit] : [op, ...(op === "revert" ? ["--no-edit"] : []), ...(parents > 1 ? ["-m", "1"] : []), commit];
+  } else {
+    if (op === "merge" && action === "skip") throw new FsError("bad_request", "A merge has nothing to skip.");
+    args = [op, `--${action}`];
+  }
+  const r = await git(root, args, { env: QUIET, allowFail: true, timeout: 120_000 });
+  const output = cleanError(r.stderr || r.stdout);
+  if (!r.code) return { conflicts: false, output };
+  const st = await status(root);
+  if (st.repo && st.operation && st.files.some((f) => f.conflicted)) return { conflicts: true, output };
+  if (/Please tell me who you are|user\.email|user\.name/i.test(output)) throw new FsError("identity", 'Git does not know who you are yet. Run git config --global user.name "Your Name" and git config --global user.email "you@example.com" in the terminal, then try again.', 409);
+  throw new FsError("git", output || `The ${op} failed.`, 409);
+}
+
+// ---------------------------------------------------------------- one file through time
+
+export type FileCommit = { hash: string; short: string; author: string; at: number; subject: string; path: string; before: string | null };
+
+/** The commits that changed a file, also under its earlier names. `before`: its path in the commit before; null when new. */
+export async function fileLog(root: string, rel: string, limit = 100): Promise<FileCommit[]> {
+  const info = await need(root);
+  const r = await git(root, ["log", "--follow", `--max-count=${limit}`, "--name-status", "--format=%x01%H%x00%h%x00%an%x00%at%x00%s", "--", rel], { allowFail: true });
+  if (r.code) return [];
+  const own = (p: string) => (p.startsWith(info.prefix) ? p.slice(info.prefix.length) : p);
+  return r.stdout.split("\x01").filter(Boolean).flatMap((block) => {
+    const [head, ...rest] = block.split("\n").filter(Boolean);
+    const [hash, short, author, at, subject] = head.split("\0");
+    const [change, first, second] = (rest[0] ?? "").split("\t");
+    if (!first) return []; // a merge that didn't touch it itself
+    return [{ hash, short, author, at: Number(at) * 1000, subject: subject ?? "", path: own(second ?? first), before: change === "A" ? null : own(first) }];
   });
 }

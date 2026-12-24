@@ -1,6 +1,6 @@
 // The symbols around a position (class › method › function), for the IDE's breadcrumbs. Works from the editor's own
 // syntax tree (JavaScript/TypeScript and Python today), so it needs no language server.
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
@@ -34,5 +34,43 @@ export function symbolPath(state: EditorState, pos: number): SymbolCrumb[] {
     const name = nameOf(state, n);
     if (name) out.unshift({ name, kind: kind === "function" && n.parent?.name === "Body" && /Class/.test(n.parent.parent?.name ?? "") ? "method" : kind, from: n.from });
   }
+  return out;
+}
+
+export type FileSymbol = { name: string; kind: string; from: number; to?: number; depth: number };
+const TYPES: Record<string, string> = { InterfaceDeclaration: "interface", TypeAliasDeclaration: "type", EnumDeclaration: "enum" };
+
+/** Every named symbol in a file, in order: classes, functions and methods, CSS rules, Markdown headings, HTML ids. */
+export function fileSymbols(state: EditorState, max = 2000): FileSymbol[] {
+  const out: FileSymbol[] = [];
+  const ends: number[] = []; // where the symbols around the current place end
+  const add = (name: string, kind: string, from: number, to: number) => {
+    while (ends.length && ends[ends.length - 1] <= from) ends.pop();
+    out.push({ name: name.replace(/\s+/g, " ").trim().slice(0, 120), kind, from, to, depth: ends.length });
+    ends.push(to);
+  };
+  (ensureSyntaxTree(state, state.doc.length, 200) ?? syntaxTree(state)).iterate({
+    enter: (n) => {
+      if (out.length >= max) return false;
+      const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(n.name);
+      if (KIND[n.name]) {
+        const name = nameOf(state, n.node);
+        const inClass = n.node.parent?.name === "Body" && /Class/.test(n.node.parent.parent?.name ?? "");
+        if (name) add(name, inClass ? "method" : KIND[n.name], n.from, n.to);
+      } else if (TYPES[n.name]) {
+        const name = nameOf(state, n.node);
+        if (name) add(name, TYPES[n.name], n.from, n.to);
+      } else if (n.name === "RuleSet") {
+        const block = n.node.getChild("Block");
+        if (block) add(state.sliceDoc(n.from, block.from), "rule", n.from, n.to);
+      } else if (heading) {
+        const text = state.sliceDoc(n.from, n.to).replace(/^#+\s*|\s*#*$/g, "").split("\n")[0];
+        if (text) out.push({ name: text, kind: "heading", from: n.from, depth: Number(heading[1]) - 1 });
+      } else if (n.name === "OpenTag" || n.name === "SelfClosingTag") {
+        const id = /\sid\s*=\s*["']?([\w-]+)/.exec(state.sliceDoc(n.from, Math.min(n.to, n.from + 500)));
+        if (id) out.push({ name: `#${id[1]}`, kind: "id", from: n.from, depth: 0 });
+      }
+    },
+  });
   return out;
 }

@@ -2,6 +2,7 @@
 import type { Entry } from "@/local/protocol";
 import type { LocalClient } from "../local/client";
 import { subscribeRoot } from "../local/watch";
+import { inScope } from "./text";
 import { readWorkspace, subscribeWorkspaces, updateWorkspace } from "../workspace";
 
 export type TreeBackend = {
@@ -32,6 +33,13 @@ export function localTree(client: LocalClient, root: string): TreeBackend {
     watch: (onChange, onStatus) =>
       subscribeRoot(client, root, (e) => onChange(e.path), (s) => onStatus(s.connected && s.watching, !s.connected ? "Not receiving live changes." : s.watching ? undefined : "Re-checking for changes every few seconds.")),
   };
+}
+
+/** The same tree without the files the project hides (files.exclude). */
+export function withoutHidden(tree: TreeBackend, globs: string[]): TreeBackend {
+  if (!globs.length) return tree;
+  const all = globs.join(",");
+  return { ...tree, list: async (dir) => (await tree.list(dir)).filter((e) => inScope(e.path, "", all)) };
 }
 
 const trash = new Map<string, Record<string, string>>();

@@ -1,26 +1,31 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { findMatches } from "@/lib/code/text";
 import { Icon } from "@/components/Icons";
+import TermLine from "./TermLine";
 import { Screen, type Span } from "@/lib/ansi";
-import type { LocalClient, ProcInfo, SessionInfo } from "@/lib/local/client";
+import type { LocalClient, LocalError, ProcInfo, SessionInfo } from "@/lib/local/client";
 
-const COLOR: Record<string, string> = {
-  faint: "text-faint", red: "text-danger", green: "text-nv-text", yellow: "text-yellow-500", blue: "text-blue-500", magenta: "text-fuchsia-500", cyan: "text-cyan-500", fg: "text-fg",
-};
 const STATUS: Record<ProcInfo["status"], string> = { running: "Running", done: "Completed", failed: "Failed", killed: "Stopped", timeout: "Timed out" };
+
+type Mark = { line: Span[]; proc: ProcInfo };
 
 type Props = {
   client: LocalClient;
   root: string;
+  path: string; // the folder on disk, to recognise its files in the output
   folders?: { rootId: string; name: string }[];
+  onOpen?: (path: string, line: number) => void;
   pendingCommand?: { cmd: string; seq: number } | null;
   onExplainFailure?: (command: string, exitCode: number | null, output: string) => void;
 };
 
+let handledCommand = 0; // each requested command runs once, also when the IDE is left and opened again
+
 type TaggedSession = SessionInfo & { rootId: string; folderName?: string };
 
 /** A real terminal in the folder, through the local service. Each tab is a session; the agent's commands show in its own tab. */
-export default function LocalTerminal({ client, root, folders, pendingCommand, onExplainFailure }: Props) {
+export default function LocalTerminal({ client, root, path, folders, pendingCommand, onOpen, onExplainFailure }: Props) {
   const allFolders = folders && folders.length > 0 ? folders : [{ rootId: root, name: "" }];
   const multi = allFolders.length > 1;
   const [sessions, setSessions] = useState<TaggedSession[]>([]);
@@ -30,7 +35,6 @@ export default function LocalTerminal({ client, root, folders, pendingCommand, o
   const [error, setError] = useState("");
   const [showEnv, setShowEnv] = useState(false);
   const [pickFolder, setPickFolder] = useState(false);
-  const lastCmdSeq = useRef(0);
 
   const folderKey = allFolders.map((f) => `${f.rootId}:${f.name}`).join("|");
   const loadAll = useCallback(async () => {
@@ -73,20 +77,32 @@ export default function LocalTerminal({ client, root, folders, pendingCommand, o
         setSessions(list);
         setActive((a) => a ?? list.find((s) => s.kind === "user")?.id ?? null);
       },
-      (e: Error) => { if (live) setError(e.message); },
-    );
+    ).catch((e: Error) => { if (live) setError(e.message); }); // also when the service goes away while a terminal opens
     const t = setInterval(() => void refresh(), 3000);
     return () => { live = false; clearInterval(t); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, root, loadAll, refresh]);
 
   useEffect(() => {
-    if (!pendingCommand || pendingCommand.seq === lastCmdSeq.current) return;
-    const target = sessions.find((s) => s.id === active && s.kind === "user") ?? sessions.find((s) => s.kind === "user");
-    if (!target) return;
-    lastCmdSeq.current = pendingCommand.seq;
-    void client.sendInput(target.id, `${pendingCommand.cmd}\n`).catch((e: Error) => setError(e.message));
-  }, [pendingCommand, sessions, active, client]);
+    if (!pendingCommand || pendingCommand.seq <= handledCommand || !sessions.length) return;
+    handledCommand = pendingCommand.seq;
+    const { cmd } = pendingCommand;
+    const free = sessions.filter((s) => s.kind === "user" && !s.running);
+    const target = free.find((s) => s.id === active) ?? free[0];
+    void (async () => {
+      try {
+        // Every terminal may be busy (a dev server, a watcher): the command then gets one of its own.
+        const ran = target && (await client.runCommand(target.id, cmd).then(() => true, (e: LocalError) => { if (e.code === "busy") return false; throw e; }));
+        if (ran) return setActive(target.id);
+        const own = await client.openSession(root);
+        setSessions((list) => [...list, { ...own, rootId: root }]);
+        setActive(own.id);
+        await client.runCommand(own.id, cmd);
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    })();
+  }, [pendingCommand, sessions, active, client, root]);
 
   async function add(targetRoot = root, folderName?: string) {
     setPickFolder(false);
@@ -168,10 +184,10 @@ export default function LocalTerminal({ client, root, folders, pendingCommand, o
       {error && <p className="px-3 py-1 font-sans text-xs text-danger">{error}</p>}
       {showEnv && <EnvPanel client={client} root={currentRoot} />}
       <div className="flex min-h-0 flex-1">
-        {current ? <Session key={current.id} client={client} root={currentRoot} session={current} onExplainFailure={onExplainFailure} /> : <div className="flex-1" />}
+        {current ? <Session key={current.id} client={client} root={currentRoot} session={current} path={path} onOpen={currentRoot === root ? onOpen : undefined} onExplainFailure={onExplainFailure} /> : <div className="flex-1" />}
         {splitSession && (
           <div className="flex min-h-0 flex-1 border-l border-line">
-            <Session key={splitSession.id} client={client} root={splitSession.rootId} session={splitSession} onExplainFailure={onExplainFailure} />
+            <Session key={splitSession.id} client={client} root={splitSession.rootId} session={splitSession} path={path} onOpen={splitSession.rootId === root ? onOpen : undefined} onExplainFailure={onExplainFailure} />
           </div>
         )}
       </div>
@@ -179,13 +195,16 @@ export default function LocalTerminal({ client, root, folders, pendingCommand, o
   );
 }
 
-function Session({ client, root, session, onExplainFailure }: { client: LocalClient; root: string; session: SessionInfo; onExplainFailure?: (command: string, exitCode: number | null, output: string) => void }) {
+function Session({ client, root, session, path, onOpen, onExplainFailure }: { client: LocalClient; root: string; session: SessionInfo; path: string; onOpen?: (path: string, line: number) => void; onExplainFailure?: (command: string, exitCode: number | null, output: string) => void }) {
   const screen = useRef<Screen | null>(null);
   const [lines, setLines] = useState<Span[][]>([[]]);
   const [info, setInfo] = useState<SessionInfo>(session);
   const [last, setLast] = useState<ProcInfo | null>(null);
   const [value, setValue] = useState("");
   const [problem, setProblem] = useState("");
+  const [marks, setMarks] = useState<Mark[]>([]); // the line each command was typed on, and how it ended
+  const [find, setFind] = useState<string | null>(null); // the find bar's text; null: closed
+  const [at, setAt] = useState(0);
   const history = useRef<string[]>([]);
   const cursor = useRef(-1);
   const box = useRef<HTMLDivElement>(null);
@@ -203,11 +222,15 @@ function Session({ client, root, session, onExplainFailure }: { client: LocalCli
     void client.terminal(session.id, (e) => {
       if (e.type === "output") term.write(e.data);
       else if (e.type === "start") {
-        term.write(`\x1b[90m${e.proc.cwd ? e.proc.cwd + " " : ""}$\x1b[0m \x1b[1m${e.proc.command}\x1b[0m\n`);
+        term.write(`\x1b[90m${e.proc.cwd ? e.proc.cwd + " " : ""}$\x1b[0m \x1b[1m${e.proc.command}\x1b[0m`);
+        const line = term.lines[term.lines.length - 1];
+        term.write("\n");
+        setMarks((m) => [...m.filter((x) => x.proc.id !== e.proc.id), { line, proc: e.proc }].slice(-500));
         setInfo((i) => ({ ...i, running: e.proc }));
       } else {
         setInfo((i) => ({ ...i, running: null, cwd: e.cwd }));
         setLast(e.proc);
+        setMarks((m) => m.map((x) => (x.proc.id === e.proc.id ? { ...x, proc: e.proc } : x)));
         if (e.proc.status !== "done") term.write(`\x1b[${e.proc.status === "failed" ? "31" : "33"}m[${STATUS[e.proc.status]}${e.proc.code !== null ? `, exit ${e.proc.code}` : e.proc.signal ? `, ${e.proc.signal}` : ""}]\x1b[0m\n`);
       }
       paint();
@@ -234,6 +257,64 @@ function Session({ client, root, session, onExplainFailure }: { client: LocalCli
     return () => { ro.disconnect(); clearTimeout(t); };
   }, [client, session.id]);
 
+  const byLine = useMemo(() => new Map(marks.map((m) => [m.line, m])), [marks]);
+  const textOf = (l: Span[]) => l.map((x) => x.text).join("");
+  const hits = useMemo(() => (find ? findMatches(lines.map((l) => l.map((x) => x.text).join("")).join("\n"), { text: find }, 2000).matches : []), [find, lines]);
+  const now = hits.length ? ((at % hits.length) + hits.length) % hits.length : -1;
+  // Matches are painted by the browser over the text, so coloured output and links stay as they are.
+  useEffect(() => {
+    const el = box.current;
+    const marksOf = typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : null;
+    if (!el || !hits.length) return;
+    const starts: number[] = [];
+    let n = 0;
+    for (const l of lines) { starts.push(n); n += l.reduce((k, x) => k + x.text.length, 0) + 1; }
+    const range = (m: { from: number; to: number }) => {
+      let row = starts.length - 1;
+      while (row > 0 && starts[row] > m.from) row--;
+      const rowEl = el.querySelector(`[data-row="${row}"]`);
+      if (!rowEl) return null;
+      const out = new Range();
+      let left = m.from - starts[row];
+      let size = m.to - m.from;
+      const walk = document.createTreeWalker(rowEl, NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        const len = t.textContent!.length;
+        if (left > len || (left === len && size)) { left -= len; continue; }
+        if (left >= 0) { out.setStart(t, left); left = -1; size += out.startOffset; }
+        if (size <= len) { out.setEnd(t, size); return out; }
+        size -= len;
+      }
+      return null;
+    };
+    const current = range(hits[now]);
+    marksOf?.set("term-find", new Highlight(...hits.slice(0, 500).map(range).filter((x): x is Range => !!x)));
+    if (current) {
+      marksOf?.set("term-find-now", new Highlight(current));
+      stick.current = false;
+      (current.startContainer.parentElement as HTMLElement | null)?.scrollIntoView({ block: "nearest" });
+    }
+    return () => { marksOf?.delete("term-find"); marksOf?.delete("term-find-now"); };
+  }, [hits, now, lines]);
+
+  const outputOf = (m: Mark) => {
+    const from = lines.indexOf(m.line);
+    if (from < 0) return "";
+    let to = from + 1;
+    while (to < lines.length && !byLine.has(lines[to])) to++;
+    return lines.slice(from + 1, to).map(textOf).join("\n").trimEnd();
+  };
+  /** Scrolls to the command before or after the top of the view. */
+  const jump = (step: 1 | -1) => {
+    const el = box.current;
+    if (!el) return;
+    const tops = [...el.querySelectorAll<HTMLElement>("[data-command]")].map((x) => x.offsetTop - el.offsetTop);
+    const to = step === 1 ? tops.find((t) => t > el.scrollTop + 4) : tops.findLast((t) => t < el.scrollTop - 4);
+    if (step === 1 && to === undefined) { stick.current = true; el.scrollTop = el.scrollHeight; return; }
+    stick.current = false;
+    el.scrollTop = to ?? 0;
+  };
+
   async function submit() {
     const text = value;
     setValue("");
@@ -252,6 +333,7 @@ function Session({ client, root, session, onExplainFailure }: { client: LocalCli
   }
 
   function key(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "l" && e.ctrlKey) { e.preventDefault(); screen.current?.clear(); return setLines([[]]); }
     if (e.key === "Enter") { e.preventDefault(); void submit(); }
     else if (e.key === "c" && e.ctrlKey && !window.getSelection()?.toString()) { e.preventDefault(); if (running) void client.sendSignal(session.id, "SIGINT").catch(() => {}); else setValue(""); }
     else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !running) {
@@ -265,11 +347,54 @@ function Session({ client, root, session, onExplainFailure }: { client: LocalCli
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onClick={() => !window.getSelection()?.toString() && input.current?.focus()}>
+    <div
+      data-terminal
+      onKeyDown={(e) => {
+        const mod = e.metaKey || e.ctrlKey;
+        if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); setFind((f) => f ?? ""); }
+        else if (mod && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); jump(e.key === "ArrowUp" ? -1 : 1); }
+      }}
+      className="relative flex min-h-0 flex-1 flex-col"
+      onClick={() => find === null && !window.getSelection()?.toString() && input.current?.focus()}>
       <div ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }} className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all px-3 py-2 leading-[19px]">
-        {lines.map((line, i) => <div key={i} className="min-h-[19px]">{line.map((s: Span, j) => <span key={j} className={`${s.color ? COLOR[s.color] : ""} ${s.bold ? "font-semibold" : ""}`}>{s.text}</span>)}</div>)}
+        {lines.map((line, i) => {
+          const m = byLine.get(line);
+          if (!m) return <div key={i} data-row={i} className="min-h-[19px]"><TermLine spans={line} root={path} onOpen={onOpen} /></div>;
+          const { status, code } = m.proc;
+          return (
+            <div key={i} data-row={i} data-command className="group relative min-h-[19px]">
+              <span title={`${STATUS[status]}${code !== null ? `, exit ${code}` : ""}`} className={`absolute -left-2.5 top-[6px] size-[7px] rounded-full ${status === "running" ? "breathe bg-nv" : status === "done" ? "bg-nv" : "bg-danger"}`} />
+              <TermLine spans={line} root={path} onOpen={onOpen} />
+              <span className="absolute right-0 top-0 hidden gap-2 bg-code pl-2 font-sans text-[11px] text-muted group-hover:flex">
+                <button onClick={(e) => { e.stopPropagation(); void navigator.clipboard.writeText(outputOf(m)).catch(() => {}); }} className="hover:text-fg">Copy output</button>
+                {!isAgent && !running && <button onClick={(e) => { e.stopPropagation(); void client.runCommand(session.id, m.proc.command).catch((x: Error) => setProblem(x.message)); }} className="hover:text-fg">Run again</button>}
+              </span>
+            </div>
+          );
+        })}
         {isAgent && lines.length <= 1 && <p className="font-sans text-xs text-faint">Commands the agent runs appear here.</p>}
       </div>
+      {find !== null && (
+        <div role="search" className="absolute right-3 top-1 z-10 flex items-center gap-1 rounded-md border border-line bg-surface px-1.5 py-1 font-sans text-xs shadow-lg">
+          <input
+            autoFocus
+            value={find}
+            onChange={(e) => { setFind(e.target.value); setAt(-1); }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { e.preventDefault(); setFind(null); input.current?.focus(); }
+              if (e.key === "Enter") { e.preventDefault(); setAt((n) => n + (e.shiftKey ? 1 : -1)); }
+            }}
+            placeholder="Find in terminal"
+            aria-label="Find in terminal"
+            spellCheck={false}
+            className="h-6 w-40 bg-transparent px-1 outline-none placeholder:text-faint"
+          />
+          <span className="min-w-14 text-right text-faint">{!find ? "" : hits.length ? `${now + 1} of ${hits.length}` : "No results"}</span>
+          <button onClick={() => setAt((n) => n - 1)} disabled={!hits.length} aria-label="Previous match" title="Previous (Enter)" className="grid size-6 place-items-center rounded text-muted hover:text-fg disabled:opacity-40"><Icon name="arrowUp" className="size-3.5" /></button>
+          <button onClick={() => setAt((n) => n + 1)} disabled={!hits.length} aria-label="Next match" title="Next (Shift+Enter)" className="grid size-6 place-items-center rounded text-muted hover:text-fg disabled:opacity-40"><Icon name="arrowUp" className="size-3.5 rotate-180" /></button>
+          <button onClick={() => { setFind(null); input.current?.focus(); }} aria-label="Close find" className="grid size-6 place-items-center rounded text-muted hover:text-fg"><Icon name="x" className="size-3.5" /></button>
+        </div>
+      )}
       {problem && <p className="px-3 font-sans text-xs text-danger">{problem}</p>}
       <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
         <span className="max-w-[40%] shrink-0 truncate text-faint" title={info.cwd || "."}>{running ? ">" : `${info.cwd || "."} $`}</span>
