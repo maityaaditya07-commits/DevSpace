@@ -489,7 +489,7 @@ export function createHandler(state: AgentState) {
           }
           case "POST /lsp/complete": {
             const at = await place();
-            return ok(await lsp.complete(root.path, at.rel, at.line, at.col, at.unsaved));
+            return ok({ completions: await lsp.complete(root.path, at.rel, at.line, at.col, at.unsaved) });
           }
           case "POST /lsp/signature": {
             const at = await place();
@@ -498,6 +498,10 @@ export function createHandler(state: AgentState) {
           case "POST /lsp/organize-imports": {
             const at = await place();
             return ok({ edits: await lsp.organizeImports(root.path, at.rel, at.unsaved) });
+          }
+          case "POST /lsp/format": {
+            const at = await place();
+            return ok({ edits: await lsp.format(root.path, at.rel, at.unsaved) });
           }
           case "POST /lsp/definition": {
             const at = await place();

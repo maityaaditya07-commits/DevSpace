@@ -1,4 +1,4 @@
-// A small, strict ZIP reader: enough to open a VS Code extension package in the browser. Files are read one at a time,
+// ZIP files: making one of a project (makeZip), and a small, strict reader: enough to open a VS Code extension package in the browser. Files are read one at a time,
 // with limits, so a hostile archive can't fill the memory.
 const MAX_FILES = 20_000;
 const MAX_FILE = 8_000_000; // bytes, unpacked
@@ -53,4 +53,54 @@ export function openZip(bytes: Uint8Array<ArrayBuffer>): Zip {
       return new TextDecoder().decode(out);
     },
   };
+}
+
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+/** A ZIP of text files, for downloading a project. Names are UTF-8; contents are stored as they are. */
+export function makeZip(files: Record<string, string>, at = new Date()): Uint8Array<ArrayBuffer> {
+  const enc = new TextEncoder();
+  const time = (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1);
+  const date = (Math.max(0, at.getFullYear() - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate();
+  const parts: Uint8Array[] = [];
+  const directory: Uint8Array[] = [];
+  let offset = 0;
+  for (const [path, text] of Object.entries(files)) {
+    const name = enc.encode(path);
+    const data = enc.encode(text);
+    let crc = 0xffffffff;
+    for (const b of data) crc = CRC[(crc ^ b) & 255] ^ (crc >>> 8);
+    crc = (crc ^ 0xffffffff) >>> 0;
+    const head = (size: number, central: boolean) => {
+      const v = new DataView(new ArrayBuffer(size));
+      const o = central ? 2 : 0;
+      v.setUint32(0, central ? 0x02014b50 : 0x04034b50, true);
+      if (central) v.setUint16(4, 20, true);
+      v.setUint16(4 + o, 20, true);
+      v.setUint16(6 + o, 0x0800, true);
+      v.setUint16(10 + o, time, true);
+      v.setUint16(12 + o, date, true);
+      v.setUint32(14 + o, crc, true);
+      v.setUint32(18 + o, data.length, true);
+      v.setUint32(22 + o, data.length, true);
+      v.setUint16(26 + o, name.length, true);
+      if (central) v.setUint32(42, offset, true);
+      return new Uint8Array(v.buffer);
+    };
+    directory.push(head(46, true), name);
+    parts.push(head(30, false), name, data);
+    offset += 30 + name.length + data.length;
+  }
+  const size = directory.reduce((n, d) => n + d.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  const count = Object.keys(files).length;
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, count, true);
+  end.setUint16(10, count, true);
+  end.setUint32(12, size, true);
+  end.setUint32(16, offset, true);
+  const all = [...parts, ...directory, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(offset + size + 22);
+  let p = 0;
+  for (const a of all) { out.set(a, p); p += a.length; }
+  return out;
 }

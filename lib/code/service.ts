@@ -1,6 +1,6 @@
 // Code help in the editor from the local service: errors as you type, hover information, suggestions and Cmd/Ctrl+click.
 // The IDE fills in `current` for a real folder; without it the editor falls back to its own syntax checks.
-import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
+import { pickedCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import type { Diagnostic } from "@codemirror/lint";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { EditorView, hoverTooltip } from "@codemirror/view";
@@ -17,14 +17,15 @@ export type CodeService = {
   define: (path: string) => void; // go to the definition of what the cursor is on
   apply: (path: string, edits: LspEdit[]) => void;
 };
-export type ServiceRef = { current: CodeService | null; connect: (service: CodeService | null) => void };
+/** `knows`: files whose suggestions come from the service, so the built-in lists stay quiet. */
+export type ServiceRef = { current: CodeService | null; connect: (service: CodeService | null) => void; knows: Set<string> };
 export function createService(): ServiceRef {
-  const ref: ServiceRef = { current: null, connect: (s) => { ref.current = s; } };
+  const ref: ServiceRef = { current: null, connect: (s) => { ref.current = s; ref.knows.clear(); }, knows: new Set() };
   return ref;
 }
 
-/** Languages the service understands. */
-export const SERVED = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|py|pyw|pyi)$/i;
+/** Languages the service can understand: JavaScript and TypeScript always, the others when their language server is installed (local/servers.ts). */
+export const SERVED = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|py|pyw|pyi|c|h|cc|cpp|cxx|hpp|hh|hxx|m|mm|go|rs|swift|rb|php|dart|lua|zig|cs|java|kts?|hs|mli?|exs?|sh|bash)$/i;
 const TYPED = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/i;
 
 export const offsetAt = (doc: Text, line: number, col: number) => {
@@ -51,10 +52,17 @@ export function toDiagnostics(doc: Text, list: LspDiagnostic[], apply: (edits: L
   });
 }
 
+const asked = new WeakMap<CodeService, Set<string>>();
 /** What the service finds, or null when it isn't there or doesn't answer. */
 export async function serviceErrors(state: EditorState, path: string, ref: ServiceRef | undefined): Promise<Diagnostic[] | null> {
   const service = ref?.current;
   if (!service || !SERVED.test(path)) return null;
+  // Asked once per file, early: with a language server there, the built-in lists stay quiet from the first letter on.
+  if (!TYPED.test(path) && !asked.has(service)) asked.set(service, new Set());
+  if (!TYPED.test(path) && !asked.get(service)!.has(path)) {
+    asked.get(service)!.add(path);
+    void service.complete(path, 1, 1).then((r) => { if (r) ref.knows.add(path); }, () => {});
+  }
   try {
     return toDiagnostics(state.doc, await service.check(path), (edits) => service.apply(path, edits));
   } catch {
@@ -68,15 +76,33 @@ async function suggestions(ctx: CompletionContext, path: string, ref: ServiceRef
   const service = ref.current;
   const word = ctx.matchBefore(/[\w$]*/);
   const before = ctx.state.sliceDoc(Math.max(0, (word?.from ?? ctx.pos) - 1), word?.from ?? ctx.pos);
-  if (!service || (!ctx.explicit && before !== "." && !word?.text)) return null;
+  if (!service || (!ctx.explicit && before !== "." && !word?.text && !/(::|->)$/.test(ctx.state.sliceDoc(Math.max(0, ctx.pos - 2), ctx.pos)))) return null;
   const [line, col] = placeAt(ctx.state.doc, ctx.pos);
   const found = await service.complete(path, line, col).catch(() => null);
+  if (found?.options.length) ref.knows.add(path);
   if (!found?.options.length || ctx.aborted) return null;
-  return { from: word?.from ?? ctx.pos, options: found.options.map((o) => ({ label: o.label, type: KIND[o.kind] ?? "text", boost: o.near ? 10 : 0 })), validFor: /^[\w$]*$/ };
+  const from = word?.from ?? ctx.pos;
+  return {
+    from,
+    options: found.options.map((o, i): Completion => {
+      const edits = (o.edits ?? []).filter((e) => e.start + e.length <= from);
+      return {
+        label: o.label,
+        type: KIND[o.kind] ?? "text",
+        // A language server lists the likeliest first; TypeScript marks what is near.
+        boost: TYPED.test(path) ? (o.near ? 10 : 0) : Math.max(-50, 20 - i / 4),
+        ...(edits.length ? { apply: (view: EditorView, c: Completion, a: number, b: number) => {
+          const moved = edits.reduce((n, e) => n + e.newText.length - e.length, 0);
+          view.dispatch({ changes: [...edits.map((e) => ({ from: e.start, to: e.start + e.length, insert: e.newText })), { from: a, to: b, insert: o.label }], selection: { anchor: a + moved + o.label.length }, userEvent: "input.complete", annotations: pickedCompletion.of(c) });
+        } } : {}),
+      };
+    }),
+    validFor: /^[\w$]*$/,
+  };
 }
 
 export function serviceExtensions(path: string, ref: ServiceRef): { extensions: Extension[]; complete: ((ctx: CompletionContext) => Promise<CompletionResult | null>) | null } {
-  if (!TYPED.test(path)) return { extensions: [], complete: null };
+  if (!SERVED.test(path)) return { extensions: [], complete: null };
   return {
     complete: (ctx) => suggestions(ctx, path, ref),
     extensions: [

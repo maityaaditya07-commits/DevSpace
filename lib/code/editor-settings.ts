@@ -13,6 +13,7 @@ export type EditorSettings = {
   stickyScroll: boolean; // keep the headings of the blocks you are in at the top
   bracketColors: boolean;
   indentGuides: boolean;
+  autoSpacing: boolean; // spaces around signs in a line you finish with Enter
   formatOnSave: boolean;
   trimOnSave: boolean; // spaces at the ends of lines
   finalNewline: boolean; // end saved files with a line break
@@ -29,6 +30,7 @@ export const EDITOR_DEFAULTS: EditorSettings = {
   stickyScroll: true,
   bracketColors: true,
   indentGuides: true,
+  autoSpacing: true,
   formatOnSave: false,
   trimOnSave: false,
   finalNewline: false,
@@ -53,6 +55,7 @@ export function cleanSettings(raw: unknown): EditorSettings {
     stickyScroll: r.stickyScroll !== false,
     bracketColors: r.bracketColors !== false,
     indentGuides: r.indentGuides !== false,
+    autoSpacing: r.autoSpacing !== false,
     formatOnSave: r.formatOnSave === true,
     trimOnSave: r.trimOnSave === true,
     finalNewline: r.finalNewline === true,

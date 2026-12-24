@@ -1,10 +1,11 @@
 // Syntax for every common language. The web languages are built in (cm.ts); the rest load the first time a file of theirs
 // is shown (CodeMirror's language-data: 140+ languages, one small download each).
-import { completeAnyWord, completeFromList, type CompletionSource } from "@codemirror/autocomplete";
-import { LanguageDescription, type LanguageSupport } from "@codemirror/language";
+import { completeAnyWord, type CompletionContext, type CompletionSource } from "@codemirror/autocomplete";
+import { LanguageDescription, syntaxTree, type LanguageSupport } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, Facet, type Extension } from "@codemirror/state";
 import { ViewPlugin, type EditorView } from "@codemirror/view";
+import { hasLibrary, libraryHas, librarySource } from "./libraries";
 import { LANGUAGE_LABEL, type LanguageId } from "./text";
 
 const BY_ID: Partial<Record<LanguageId, string>> = { c: "C", cpp: "C++", java: "Java", rust: "Rust", go: "Go", shell: "Shell", yaml: "YAML", toml: "TOML" };
@@ -86,12 +87,23 @@ function wordHelp(name: string): Extension {
   let help = helpers.get(name);
   if (!help) {
     const list = KEYWORDS[name]?.split(" ").filter(Boolean).map((label) => ({ label, type: "keyword" }));
-    const own: CompletionSource | null = list?.length ? completeFromList(list) : null;
-    const sources: CompletionSource[] = [...(own ? [own] : []), completeAnyWord];
-    const data = sources.map((autocomplete) => ({ autocomplete }));
-    help = dataOf(data);
+    const own: CompletionSource = (ctx) => {
+      const word = ctx.matchBefore(/(?:^|[^\w.:>])#?\w+$/); // not after a dot
+      if (!word) return null;
+      const from = word.from + (/^[\w#]/.test(word.text) ? 0 : 1);
+      return { from, options: list!.filter((o) => !libraryHas(name, o.label)), validFor: /^#?\w*$/ };
+    };
+    const sources: CompletionSource[] = [...(list?.length ? [own] : []), ...(hasLibrary(name) ? [librarySource(name, syntaxAt, serverAnswers)] : []), completeAnyWord];
+    help = dataOf(sources.map((autocomplete) => ({ autocomplete })));
     helpers.set(name, help);
   }
   return help;
 }
+const syntaxAt = (ctx: CompletionContext) => syntaxTree(ctx.state).resolveInner(ctx.pos, -1).name;
+/** Set while a language server gives the suggestions for a file, so the same names aren't listed twice. */
+export const serverKnows = Facet.define<() => boolean, () => boolean>({ combine: (v) => v[0] ?? (() => false) });
+const serverAnswers = (ctx: CompletionContext) => ctx.state.facet(serverKnows)();
+/** Python's syntax is built in, so its library is added on its own. */
+export const pythonLibrary: Extension = EditorState.languageData.of(() => PYTHON_DATA);
+const PYTHON_DATA = [{ autocomplete: librarySource("Python", syntaxAt, serverAnswers) }];
 const dataOf = (data: { autocomplete: CompletionSource }[]): Extension => EditorState.languageData.of(() => data);

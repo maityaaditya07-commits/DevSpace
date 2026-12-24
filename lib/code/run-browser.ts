@@ -224,7 +224,44 @@ export function jsWorker(self: any) {
       if (id) return load(id);
       const b = built[name.replace(/^node:/, "")];
       if (b) return b;
-      throw Object.assign(new Error(/^[./]/.test(name) ? `Can't find "${name}" (used in ${from})` : `The package "${name}" can't be used in the browser. Open a real folder to install packages.`), { stack: "" });
+      const pack = packs[name];
+      if (pack?.ns) {
+        // `import` wants the whole module; an old-style `require` wants what the package calls its default.
+        const { ns } = pack;
+        return /"__esModule"/.test(mods[from].code) ? { ...ns, default: ns.default ?? ns, __esModule: true } : ns.default && (typeof ns.default === "function" || Object.keys(ns).every((k) => k === "default" || k === "module.exports" || k in Object(ns.default))) ? ns.default : ns;
+      }
+      const node = /^(node:|(assert|async_hooks|buffer|child_process|cluster|dgram|dns|http2?|https|inspector|net|stream|string_decoder|tls|tty|v8|vm|worker_threads|zlib)(\/|$))/.test(name);
+      throw Object.assign(new Error(/^[./]/.test(name) ? `Can't find "${name}" (used in ${from})` : node ? `"${name}" needs Node.js, which the browser doesn't have. Open a real folder to run this file.` : `The package "${name}" couldn't be loaded${pack?.error ? ` (${pack.error})` : ""}. Check its name and your connection. Some packages only work in a real folder.`), { stack: "" });
+    };
+    /** npm packages the program can reach, fetched before it starts (a `require` can't wait). */
+    const packs: Record<string, { ns?: any; error?: string }> = {};
+    const fetchPacks = async () => {
+      const seen = new Set<string>();
+      const names = new Set<string>();
+      const visit = (id: string) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        for (const m of String(mods[id]?.code ?? "").matchAll(/\brequire\(\s*(['"])([^'"\n]+)\1\s*\)/g)) {
+          const own = /^[./]/.test(m[2]) ? find(id, m[2]) : undefined;
+          if (own) visit(own);
+          else if (/^(@[\w.~-]+\/)?[a-z\d][\w.~-]*(\/[\w./~-]+)?$/i.test(m[2]) && !built[m[2]]) names.add(m[2]);
+        }
+      };
+      visit(entry);
+      if (!names.size) return;
+      let wanted: Record<string, string> = {};
+      try { const p = JSON.parse(files["package.json"] ?? "{}"); wanted = { ...p.devDependencies, ...p.dependencies }; } catch { /* not readable: the newest versions */ }
+      self.postMessage({ type: "status", text: `Loading ${[...names].slice(0, 3).join(", ")}${names.size > 3 ? "…" : ""} from esm.sh…` });
+      const from = new Function("url", "return import(url)"); // a bundler would try to resolve a plain import() itself
+      await Promise.all([...names].map(async (name) => {
+        const base = name.split("/").slice(0, name[0] === "@" ? 2 : 1).join("/");
+        const v = /^[\w.^~-]+$/.test(wanted[base] ?? "") ? `@${wanted[base]}` : "";
+        const same = ["react", "react-dom"].flatMap((r) => (names.has(r) || base === "react-dom" ? [`${r}${/^[\w.^~-]+$/.test(wanted[r] ?? "") ? `@${wanted[r]}` : ""}`] : []));
+        try {
+          packs[name] = { ns: await from(`https://esm.sh/${base}${v}${name.slice(base.length)}${same.length && base !== "react" ? `?deps=${same.filter((x) => !x.startsWith(base)).join(",")}` : ""}`) };
+        } catch (x: any) { packs[name] = { error: String(x?.message ?? x).slice(0, 160) }; }
+      }));
+      self.postMessage({ type: "status", text: "" });
     };
     const Async = Object.getPrototypeOf(async function () {}).constructor;
     const params = ["require", "module", "exports", "__filename", "__dirname"];
@@ -251,6 +288,7 @@ export function jsWorker(self: any) {
     try {
       const m = mods[entry];
       if (m.error) throw Object.assign(new Error(m.error), { name: "SyntaxError", stack: "" });
+      await fetchPacks();
       const own = { exports: {} };
       cache[entry] = own;
       let main;
@@ -271,6 +309,23 @@ const PYTHON = `
 import sys, os, builtins, random, time, traceback, io, base64
 class _NeedInput(BaseException): pass
 _sleep = time.sleep
+_PIP = {"bs4": "beautifulsoup4", "cv2": "opencv-python", "PIL": "pillow", "sklearn": "scikit-learn", "yaml": "pyyaml", "dotenv": "python-dotenv", "dateutil": "python-dateutil", "Crypto": "pycryptodome", "docx": "python-docx", "pptx": "python-pptx", "fitz": "pymupdf", "jwt": "pyjwt", "attr": "attrs", "magic": "python-magic", "slugify": "python-slugify", "Levenshtein": "levenshtein"}
+_NEVER = {"tkinter", "turtle", "curses", "msvcrt", "winreg", "fcntl", "termios", "readline", "js", "pyodide", "micropip"}
+def _missing(texts, own):
+    import ast, importlib.util
+    names = set()
+    for t in texts:
+        try: tree = ast.parse(t)
+        except (SyntaxError, ValueError): continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import): names |= {a.name.split(".")[0] for a in n.names}
+            elif isinstance(n, ast.ImportFrom) and n.module and not n.level: names.add(n.module.split(".")[0])
+    out = []
+    for n in sorted(names - set(own) - _NEVER - set(sys.stdlib_module_names)):
+        try: found = n in sys.modules or importlib.util.find_spec(n)
+        except (ImportError, ValueError): found = None
+        if not found: out.append(_PIP.get(n, n))
+    return out
 def _run(path, lines, seed, emit, picture):
     left = list(lines)
     root = "/project"
@@ -339,6 +394,7 @@ __file_marker = _run.__code__.co_filename
 export function pyWorker(self: any, base: string, setup: string) {
   let ready: Promise<any> | null = null;
   let known: string[] = [];
+  const tried = new Set<string>(); // packages that couldn't be installed, so a rerun doesn't ask again
   self.onmessage = async (e: any) => {
     const { files, entry, input, skip, seed } = e.data;
     let printed = 0;
@@ -374,8 +430,23 @@ export function pyWorker(self: any, base: string, setup: string) {
       }
       const code = Object.entries(files).filter(([p]) => p.endsWith(".py")).map(([, t]) => t);
       for (const text of code) await py.loadPackagesFromImports(text, { messageCallback: (m: string) => { if (/^Loading /.test(m)) self.postMessage({ type: "status", text: `${m.slice(0, 80)}…` }); }, errorCallback: () => {} }).catch(() => {});
+      // What Python here doesn't come with is installed from PyPI, if it has a version that runs in a browser.
+      const own = Object.keys(files).filter((p) => p.endsWith(".py")).map((p) => p.split("/")[0].replace(/\.py$/, ""));
+      const lacking: string[] = py.globals.get("_missing")(py.toPy(code), py.toPy([...own, ...own.map((x) => x.split("/")[0])])).toJs();
+      const refused: string[] = [];
+      if (lacking.length) {
+        await py.loadPackage("micropip", { messageCallback: () => {} });
+        const pip = py.pyimport("micropip");
+        for (const name of lacking) {
+          if (tried.has(name)) { refused.push(name); continue; }
+          self.postMessage({ type: "status", text: `Installing ${name} from PyPI…` });
+          try { await pip.install(name); } catch { tried.add(name); refused.push(name); }
+        }
+      }
       self.postMessage({ type: "status", text: "" });
       const how = py.globals.get("_run")(entry, py.toPy(input), seed, emit, (url: string) => { flush(); if (printed >= skip) self.postMessage({ type: "image", url }); });
+      if (how === "failed" && refused.length) emit(`\n${refused.join(", ")}: not found on PyPI, or without a version that runs in a browser. Check the name, or open a real folder and install it there (pip install ${refused[0]}).\n`, true);
+      if (how === "failed" && /^\s*(import|from)\s+(tkinter|turtle|curses|pygame)\b/m.test(files[entry] ?? "")) emit("\nThis program opens a window of its own, which the browser can't show. Open a real folder to run it on your computer.\n", true);
       flush();
       self.postMessage(how === "input" ? { type: "input", printed } : { type: "end", ok: how === "ok" });
     } catch (x: any) {

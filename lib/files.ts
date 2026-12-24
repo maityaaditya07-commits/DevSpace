@@ -67,6 +67,21 @@ export function buildPreview(files: Files, page = "index.html"): string | null {
     .replace(/^(\s*<!doctype[^>]*>)?/i, (doctype) => doctype + SHIM);
 }
 
+export type Picked = { selector: string; html: string; text: string };
+/** Added to the page while you point at a part of it. It can only report what was clicked; the frame has no other access. */
+export const PICKER =
+  '<script>(function(){var b=document.createElement("div");b.style.cssText="position:fixed;pointer-events:none;z-index:2147483647;outline:2px solid #76b900;background:rgba(118,185,0,.15);display:none";document.documentElement.appendChild(b);' +
+  'function name(e){var p=[];for(var n=e;n&&n.nodeType===1&&n!==document.documentElement&&p.length<5;n=n.parentElement){if(n.id){p.unshift("#"+n.id);break}var t=n.tagName.toLowerCase(),c=typeof n.className==="string"&&n.className.trim()?"."+n.className.trim().split(/\\s+/).slice(0,2).join("."):"";var s=n.parentElement?[].filter.call(n.parentElement.children,function(x){return x.tagName===n.tagName}):[];p.unshift(t+c+(s.length>1?":nth-of-type("+(s.indexOf(n)+1)+")":""))}return p.join(" > ")}' +
+  'addEventListener("mousemove",function(e){var r=e.target.getBoundingClientRect();b.style.display="block";b.style.left=r.left+"px";b.style.top=r.top+"px";b.style.width=r.width+"px";b.style.height=r.height+"px"},true);' +
+  '["mousedown","mouseup","submit"].forEach(function(k){addEventListener(k,function(e){e.preventDefault();e.stopImmediatePropagation()},true)});' +
+  'addEventListener("click",function(e){e.preventDefault();e.stopImmediatePropagation();var t=e.target;parent.postMessage({devspacePick:{selector:name(t),html:t.outerHTML.slice(0,600),text:(t.innerText||"").trim().slice(0,120)}},"*")},true)})()</script>';
+/** What a page reported, made safe: it comes from code in the preview, which can say anything. */
+export function cleanPick(data: unknown): Picked | null {
+  const p = (data as { devspacePick?: Partial<Record<keyof Picked, unknown>> } | null)?.devspacePick;
+  if (!p || typeof p.selector !== "string" || !p.selector || typeof p.html !== "string") return null;
+  return { selector: p.selector.replace(/[\s`]+/g, " ").slice(0, 200), html: p.html.replace(/`/g, "'").slice(0, 600), text: typeof p.text === "string" ? p.text.replace(/\s+/g, " ").slice(0, 120) : "" };
+}
+
 /** Opens the preview in a new tab. The app code stays inside a sandboxed iframe, away from this site's storage. */
 export function openInTab(html: string) {
   const escaped = html.replace(/&/g, "&amp;").replace(/"/g, "&quot;");

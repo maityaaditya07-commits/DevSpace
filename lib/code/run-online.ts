@@ -66,7 +66,7 @@ export async function runOnline(path: string, code: string, files: Files, input:
   }), signal);
   const output = said([r.compiler_message, r.program_message].filter(Boolean).join("\n"));
   const crash = r.signal ? `\n(stopped: ${r.signal})` : "";
-  if (/failed to exec pid1|File size limit exceeded/.test(output)) throw new Error("The free service can't run this language right now. Try again later, or open a real folder to use the version on your computer.");
+  if (/failed to exec pid1|File size limit exceeded|\/opt\/wandbox\/\S+: (Permission denied|No such file)/.test(output)) throw new Error("The free service can't run this language right now. Try again later, or open a real folder to use the version on your computer.");
   return { output: output + crash, ok: r.status === "0" && !r.signal };
 }
 

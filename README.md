@@ -27,11 +27,18 @@ An AI workspace with three modes (Chat, Cowork and Code) that runs NVIDIA, Gemin
 - Permission modes: ask, plan or auto.
 - **Run button** for more than 25 languages. JavaScript, TypeScript and Python run in your browser. In a real folder, files run with the tools on your computer. Without them, C, C++, Java, Go, Rust, PHP and others can run on free public services (wandbox.org, play.golang.org, play.rust-lang.org): DevSpace asks before it sends a file there.
 - **Go Live** shows a web page and refreshes it as you work.
+- **Packages just work when you run a file in the browser:** npm packages load from esm.sh, and Python packages from Pyodide or PyPI (those that have a version for browsers).
+- **Import from GitHub** opens a public repository. **Share** makes a link that holds the project itself (nothing is uploaded), or a ZIP file.
+- **Point** at a part of the page in the preview and say what to change.
+- **Work report:** what a request changed and which checks DevSpace really ran, ready to paste into a pull request.
 - In the IDE you watch the agent's code appear in the editor as it writes.
 - A full IDE view:
   - **Editing:** tabs, split editors, sticky headings, coloured brackets, line tools, find and replace, a command palette, and keyboard shortcuts you can change.
   - **Navigation:** outline, peek, symbols across the project, implementations, and jumping from problem to problem.
-  - **Languages:** syntax colours for 140+ languages. Full help for JavaScript and TypeScript (through the local service), and for HTML, CSS and JSON with Emmet, right in the browser. Help for `package.json` and `tsconfig.json` loads their descriptions from schemastore.org.
+  - **Languages:** syntax colours for 140+ languages. Full help for JavaScript and TypeScript, including the types of npm packages (from jsDelivr), and for HTML, CSS and JSON with Emmet. Help for `package.json` and `tsconfig.json` loads their descriptions from schemastore.org.
+  - **Built-in libraries:** suggestions from the standard libraries of 22 more languages (Python, Java, C, C++, C#, Go, Rust, Kotlin, Swift, PHP, Ruby and others) and 57 modules of popular Python packages. Choosing one adds its import.
+  - **Language servers:** in a real folder, the ones installed on your computer are used (clangd, gopls, rust-analyzer, pyright, sourcekit-lsp and others), so every library you have installed is known too.
+  - **Spacing and formatting:** Enter tidies the line you finished (Settings turns it off). Format uses Prettier, gofmt, ruff, clang-format, shfmt and others, all in the browser.
   - **Files:** an explorer that can open several folders at once and lists recent projects.
   - **Development tools:** a real terminal with search, Git (staging by line, merge, rebase, tags, file history), a Node.js debugger with conditional breakpoints and log points, tasks and tests.
   - **Project files:** reads `.vscode/settings.json`, `tasks.json`, `launch.json` and `.code-workspace` files. Markdown, SVG, images, sound and video have a preview.

@@ -1,4 +1,5 @@
 "use client";
+import { workReport } from "@/lib/code/receipt";
 import { memo, useMemo, useState } from "react";
 import { Icon } from "@/components/Icons";
 import { Mark } from "@/components/Logo";
@@ -127,7 +128,8 @@ function describe(e: Execution): string {
 /** Results DevSpace sent back to the agent: structured executions, or older plain-text command output. */
 type CommandDecision = (index: number, id: string, run: boolean) => void;
 
-const ToolCard = memo(function ToolCard({ msg, index, onCommand }: { msg: CodeMsg; index: number; onCommand?: CommandDecision }) {
+const ToolCard = memo(function ToolCard({ msg, index, onCommand, report }: { msg: CodeMsg; index: number; onCommand?: CommandDecision; report?: () => string }) {
+  const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
   const calls = msg.calls;
   // Operations held for the user's approval: commands, and file changes the folder's profile wants approved.
@@ -169,6 +171,7 @@ const ToolCard = memo(function ToolCard({ msg, index, onCommand }: { msg: CodeMs
           ))}
         </ul>
       )}
+      {open && report && <button onClick={() => { navigator.clipboard.writeText(report()).then(() => setCopied(true), () => {}); }} title="What changed and which checks really ran, as text for a pull request or a message" className="flex w-full items-center gap-2 border-t border-line px-3 py-2 text-left text-sm text-muted hover:text-fg"><Icon name="copy" className="size-4" />{copied ? "Copied" : "Copy work report"}</button>}
       {asking.map((c) => <ApprovalCard key={c.id} exec={c} onAnswer={(yes) => onCommand!(index, c.id, yes)} />)}
     </div>
   );
@@ -216,7 +219,7 @@ export default function Transcript({ msgs, liveLast, decisions, files, planReady
     <div className="space-y-6">
       {msgs.map((m, i) => {
         if (m.role === "assistant") return <Turn key={i} index={i} msg={m} streaming={liveLast && i === msgs.length - 1} decisions={decisions} files={files} onDecide={onDecide} />;
-        if (m.tool) return <ToolCard key={i} msg={m} index={i} onCommand={onCommand} />;
+        if (m.tool) return <ToolCard key={i} msg={m} index={i} onCommand={onCommand} report={m.final ? () => workReport(msgs, i) : undefined} />;
         return (
           <div key={i} className="group rise-fast flex items-start justify-end gap-2">
             {m.checkpoint && onCompare && (

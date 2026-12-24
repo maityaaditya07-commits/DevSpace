@@ -18,15 +18,18 @@ import { nextProblem, type Problem } from "@/lib/code/problems";
 import Outline from "./Outline";
 import Peek, { type PeekRequest, type Place } from "./Peek";
 import { createService, SERVED } from "@/lib/code/service";
+import { BrowserTs, type CodeHelp } from "@/lib/code/ts-browser";
+import { TS_FILE } from "@/lib/code/ts-project";
 import { createAssist, suggestNow } from "@/lib/code/ghost";
 import type { ApiMsg } from "@/lib/stream";
 import { Conflict, Editors, localBackend, memoryBackend } from "@/lib/code/editors";
-import { canFormat, formatText, readConfig } from "@/lib/code/format";
+import { canFormat, formatNative, formatText, readConfig } from "@/lib/code/format";
+import { tidyDocument } from "@/lib/code/spacing";
 import { detectEol, detectLanguage, formatBuiltIn, inScope, tidyForSave } from "@/lib/code/text";
 import { themeStyle, useIdeThemes } from "@/lib/code/themes";
 import { localTree, memoryTree, withoutHidden } from "@/lib/code/tree";
 import { groupTask, NO_PROJECT_SETTINGS, readSettings, readTasks, readWorkspaceFile, taskCommand, writeWorkspaceFile, NEW_TASKS, type ProjectSettings } from "@/lib/code/vscode-files";
-import type { LocalClient } from "@/lib/local/client";
+import type { LocalClient, Place as FilePlace } from "@/lib/local/client";
 import { readUser, setUserString, useUserJson, useUserString, writeUser } from "@/lib/store";
 import { breakpointsIn, CAN_DEBUG, cleanPoints, putBreakpoint, setStopped, toggleBreakpoint, type PointInfo } from "@/lib/code/breakpoints";
 import { NEW_LAUNCH, readLaunch, resolveLaunch } from "@/lib/code/launch";
@@ -492,6 +495,34 @@ export default function Ide(p: IdeProps) {
 
   // ---------------------------------------------------------------- commands
 
+  /** A file as the service sees it: its folder, its path there, and the unsaved text of that folder's open files. */
+  const browserTs = useMemo(() => new BrowserTs(), []);
+  useEffect(() => { browserTs.setFiles(p.ws.files); }, [browserTs, p.ws.files]);
+  useEffect(() => () => { browserTs.stop(); }, [browserTs, wsId]);
+  const placeOf = useCallback((path: string): { client: LocalClient; at: FilePlace; keyOf: (p: string) => string } | null => {
+    if (!local) return null;
+    const k = splitKey(path);
+    const root = k ? (extras.find((f) => f.name === k.name)?.rootId ?? local.root) : local.root;
+    const unsaved: Record<string, string> = {};
+    for (const t of editors.snapshot().tabs) {
+      const tk = splitKey(t.path);
+      const text = t.dirty && !t.deleted ? editors.text(t.path) : null;
+      if (text !== null && (tk?.name ?? null) === (k?.name ?? null)) unsaved[tk ? tk.rel : t.path] = text;
+    }
+    return { client: local.client, at: { root, path: k ? k.rel : path, unsaved }, keyOf: (p: string) => (k ? extraKey(k.name, p) : p) };
+  }, [local, extras, editors]);
+  /** Who answers questions about a file: the local service, or TypeScript in the browser for a browser session. */
+  const helpFor = useCallback((path: string): { client: CodeHelp; at: FilePlace; keyOf: (p: string) => string } | null => {
+    if (local) return placeOf(path);
+    if (!TS_FILE.test(path)) return null;
+    const unsaved: Record<string, string> = {};
+    for (const t of editors.snapshot().tabs) {
+      const text = t.dirty && !t.deleted ? editors.text(t.path) : null;
+      if (text !== null) unsaved[t.path] = text;
+    }
+    return { client: browserTs, at: { root: "", path, unsaved }, keyOf: (p) => p };
+  }, [local, placeOf, editors, browserTs]);
+
   /** Formats one open file in the editor (nothing is saved). Returns a problem to show, or null. */
   const formatFile = useCallback(async (path: string): Promise<string | null> => {
     const s = editors.state(path);
@@ -501,36 +532,31 @@ export default function Ide(p: IdeProps) {
     const built = formatBuiltIn(text, language);
     if (built && "error" in built) return built.error;
     let next = built?.text;
-    if (next === undefined && canFormat(language)) {
-      const rc = await Promise.all([".prettierrc", ".prettierrc.json"].map((f) => backend.read(f).then((x) => x.content, () => null)));
+    const name = languageName(path, language);
+    if (next === undefined) {
       try {
-        next = await formatText(text, language, readConfig(rc.find((x) => x !== null) ?? null));
+        if (canFormat(language)) {
+          const rc = await Promise.all([".prettierrc", ".prettierrc.json"].map((f) => backend.read(f).then((x) => x.content, () => null)));
+          next = await formatText(text, language, readConfig(rc.find((x) => x !== null) ?? null));
+        } else if (canFormat(language, name)) next = await formatNative(text, name, path);
+        else {
+          const place = placeOf(path); // Rust, Swift and others: their language server knows best
+          const edits = place ? await place.client.lspFormat(place.at).catch(() => null) : null;
+          next = edits ? [...edits].sort((a, b) => b.start - a.start).reduce((t, e) => t.slice(0, e.start) + e.newText + t.slice(e.start + e.length), text) : tidyDocument(s, name) ?? undefined;
+        }
       } catch (e) {
         return (e as Error).message;
       }
     }
-    if (next === undefined) return `No formatter for ${languageName(path, language)}.`;
+    if (next === undefined) return `No formatter for ${name}.`;
     if (editors.state(path)?.doc.eq(s.doc) && next !== text) editors.setText(path, next); // skipped when you typed meanwhile
     return null;
-  }, [editors, backend]);
+  }, [editors, backend, placeOf]);
 
   const format = useCallback(async () => {
     if (!active || !activeTab) return;
-    if (activeTab.language !== "python") return notify(await formatFile(active));
-    // Python has no formatter in the browser: the project's own (ruff or black) runs on the saved file.
-    if (!local) return notify("Python can only be formatted in a real folder (Sessions › Open Folder).");
-    const k = splitKey(active);
-    const root = k ? (extras.find((f) => f.name === k.name)?.rootId ?? local.root) : local.root;
-    const quoted = `'${(k ? k.rel : active).replace(/'/g, `'\\''`)}'`;
-    if (dirty.has(active) && (await editors.save(active)) !== "saved") return notify("Save the file first.");
-    try {
-      const r = await local.client.exec(root, `(command -v ruff >/dev/null && ruff format -- ${quoted}) || (command -v black >/dev/null && black -q -- ${quoted})`, { mode: "auto", timeoutMs: 30_000 });
-      if (r.proc.status !== "done") notify("No formatter found: install ruff or black to format Python.");
-      else await editors.reload(active);
-    } catch (e) {
-      notify((e as Error).message);
-    }
-  }, [active, activeTab, editors, local, extras, dirty, formatFile]);
+    notify(await formatFile(active));
+  }, [active, activeTab, formatFile]);
 
   const { formatOnSave, trimOnSave, finalNewline } = settings;
   /** Saves one file, tidied up the way your settings ask. */
@@ -631,19 +657,6 @@ export default function Ide(p: IdeProps) {
 
   // ---------------------------------------------------------------- code help from the local service
 
-  /** A file as the service sees it: its folder, its path there, and the unsaved text of that folder's open files. */
-  const placeOf = useCallback((path: string) => {
-    if (!local) return null;
-    const k = splitKey(path);
-    const root = k ? (extras.find((f) => f.name === k.name)?.rootId ?? local.root) : local.root;
-    const unsaved: Record<string, string> = {};
-    for (const t of editors.snapshot().tabs) {
-      const tk = splitKey(t.path);
-      const text = t.dirty && !t.deleted ? editors.text(t.path) : null;
-      if (text !== null && (tk?.name ?? null) === (k?.name ?? null)) unsaved[tk ? tk.rel : t.path] = text;
-    }
-    return { client: local.client, at: { root, path: k ? k.rel : path, unsaved }, keyOf: (p: string) => (k ? extraKey(k.name, p) : p) };
-  }, [local, extras, editors]);
   const serviceAt = useCallback(() => {
     const place = active && view ? placeOf(active) : null;
     if (!place || !view) return null;
@@ -651,6 +664,14 @@ export default function Ide(p: IdeProps) {
     const line = view.state.doc.lineAt(head);
     return { ...place, at: { ...place.at, line: line.number, col: head - line.from + 1 } };
   }, [active, view, placeOf]);
+
+  const helpAt = useCallback(() => {
+    const place = active && view ? helpFor(active) : null;
+    if (!place || !view) return null;
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    return { ...place, at: { ...place.at, line: line.number, col: head - line.from + 1 } };
+  }, [active, view, helpFor]);
 
   /** Applies edits to one or more files, in the editor (nothing is saved). Files that aren't open are opened. */
   const applyEdits = useCallback(async (edits: LspEdit[], keyOf: (path: string) => string) => {
@@ -683,13 +704,13 @@ export default function Ide(p: IdeProps) {
 
   /** Where the name at the cursor is defined (or its type, or what implements it). null: nothing to ask about. */
   const locate = useCallback(async (kind: LspTarget): Promise<Place[] | null> => {
-    const at = serviceAt();
+    const at = helpAt();
     if (at) return (await at.client.lspDefinition(at.at, kind)).map((l) => ({ ...l, path: at.keyOf(l.path) }));
     const word = view?.state.wordAt(view.state.selection.main.head);
     if (!view || !active || !word) return null;
     const live = Object.fromEntries(Object.entries(p.ws.files).map(([path, text]) => [path, editors.state(path)?.doc.toString() ?? text]));
     return findDefinitions(live, view.state.sliceDoc(word.from, word.to), active).map((d) => ({ ...d, text: live[d.path].split("\n")[d.line - 1]?.trim() }));
-  }, [serviceAt, view, active, editors, p.ws.files]);
+  }, [helpAt, view, active, editors, p.ws.files]);
   const goTo = useCallback(async (kind: LspTarget, look = false) => {
     const what = kind === "type" ? "type definition" : kind;
     try {
@@ -703,14 +724,14 @@ export default function Ide(p: IdeProps) {
   }, [locate, jump]);
   const goToDefinition = useCallback(() => goTo("definition"), [goTo]);
   const findReferences = useCallback(async () => {
-    const at = serviceAt();
+    const at = helpAt();
     if (!at) return;
     try {
       const places = (await at.client.lspReferences(at.at)).map((l) => ({ ...l, path: at.keyOf(l.path) }));
       if (places.length) setPeek({ title: `${places.length} reference${places.length === 1 ? "" : "s"}`, places, seq: Date.now() });
       else notify("No references found.");
     } catch (e) { notify((e as Error).message); }
-  }, [serviceAt]);
+  }, [helpAt]);
   /** Names declared anywhere in the project. */
   const findSymbols = useCallback(async (term: string): Promise<ProjectSymbol[]> => {
     if (!local) return projectSymbols(Object.fromEntries(Object.entries(p.ws.files).map(([path, text]) => [path, editors.state(path)?.doc.toString() ?? text])), term);
@@ -738,7 +759,7 @@ export default function Ide(p: IdeProps) {
     notify(to.message);
   }, [view, active, problems, open]);
   const renameSymbol = useCallback(async () => {
-    const at = serviceAt();
+    const at = helpAt();
     if (!at) return;
     const newName = window.prompt("New name:")?.trim();
     if (!newName) return;
@@ -746,14 +767,14 @@ export default function Ide(p: IdeProps) {
       const n = await applyEdits(await at.client.lspRename(at.at, newName), at.keyOf);
       notify(n ? `Renamed in ${n} file${n === 1 ? "" : "s"}. Save All to keep it.` : "Nothing to rename here.");
     } catch (e) { notify((e as Error).message); }
-  }, [serviceAt, applyEdits]);
+  }, [helpAt, applyEdits]);
   const organizeImports = useCallback(async () => {
-    const at = serviceAt();
+    const at = helpAt();
     if (!at) return;
     try {
       if (!(await applyEdits(await at.client.lspOrganizeImports(at.at), at.keyOf))) notify("The imports are already in order.");
     } catch (e) { notify((e as Error).message); }
-  }, [serviceAt, applyEdits]);
+  }, [helpAt, applyEdits]);
   /** The fixes offered for the problem at the cursor (or the first one on its line). */
   const quickFix = useCallback(() => {
     if (!view) return;
@@ -773,18 +794,18 @@ export default function Ide(p: IdeProps) {
   useEffect(() => {
     service.connect({
       check: async (path) => {
-        const place = placeOf(path);
+        const place = helpFor(path);
         if (!place) throw new Error("No service");
         return (await place.client.lspDiagnostics(place.at));
       },
-      hover: async (path, line, col) => { const place = placeOf(path); return place ? place.client.lspHover({ ...place.at, line, col }) : null; },
-      complete: async (path, line, col) => { const place = placeOf(path); return place ? place.client.lspComplete({ ...place.at, line, col }) : null; },
-      signature: async (path, line, col) => { const place = placeOf(path); return place ? place.client.lspSignature({ ...place.at, line, col }) : null; },
+      hover: async (path, line, col) => { const place = helpFor(path); return place ? place.client.lspHover({ ...place.at, line, col }) : null; },
+      complete: async (path, line, col) => { const place = helpFor(path); return place ? place.client.lspComplete({ ...place.at, line, col }) : null; },
+      signature: async (path, line, col) => { const place = helpFor(path); return place ? place.client.lspSignature({ ...place.at, line, col }) : null; },
       define: () => void defineRef.current(),
-      apply: (path, edits) => { const place = placeOf(path); if (place) void applyEdits(edits, place.keyOf); },
+      apply: (path, edits) => { const place = helpFor(path); if (place) void applyEdits(edits, place.keyOf); },
     });
     return () => { service.connect(null); };
-  }, [service, placeOf, applyEdits]);
+  }, [service, helpFor, applyEdits]);
   /** Stages (or, the other way, unstages) only the changed lines that are selected, or the one the cursor is on. */
   const stageLines = useCallback(async (undoing: boolean) => {
     const at = serviceAt();
@@ -868,12 +889,14 @@ export default function Ide(p: IdeProps) {
     { id: "scm", category: "View", label: "Show Source Control", run: () => setLayout({ view: "scm" }) },
     { id: "tasks", category: "View", label: "Show Tasks, Tests & Debug", run: () => setLayout({ view: "tasks" }) },
     { id: "sessions", category: "View", label: "Show Sessions", run: () => setLayout({ view: "sessions" }) },
-    ...(local ? [
+    ...(local || (active && TS_FILE.test(active)) ? [
       { id: "organizeImports", category: "Edit", label: "Organize Imports", run: () => void organizeImports() },
       { id: "typeDefinition", category: "Go", label: "Go to Type Definition", run: () => void goTo("type") },
       { id: "implementation", category: "Go", label: "Go to Implementations", run: () => void goTo("implementation") },
       { id: "lspReferences", category: "Go", label: "Find All References", run: () => void findReferences() },
       { id: "lspRename", category: "Edit", label: "Rename Symbol", run: () => void renameSymbol() },
+    ] : []),
+    ...(local ? [
       { id: "stageLines", category: "Git", label: "Stage Selected Lines", run: () => void stageLines(false) },
       { id: "unstageLines", category: "Git", label: "Unstage Selected Lines", run: () => void stageLines(true) },
       { id: "gitBlame", category: "Git", label: "Show Git Blame for File", run: () => void showBlame() },
@@ -994,7 +1017,7 @@ export default function Ide(p: IdeProps) {
     "separator",
     { label: "Go to Definition", keys: keyOf("lspDefinition"), run: () => runCmd("lspDefinition") },
     { label: "Peek Definition", keys: keyOf("peekDefinition"), run: () => runCmd("peekDefinition") },
-    ...(local ? [{ label: "Go to Type Definition", run: () => runCmd("typeDefinition") }, { label: "Go to Implementations", keys: keyOf("implementation"), run: () => runCmd("implementation") }, { label: "Find All References", keys: keyOf("lspReferences"), run: () => runCmd("lspReferences") }, { label: "Rename Symbol", keys: keyOf("lspRename"), run: () => runCmd("lspRename") }] : []),
+    ...(local || (active && TS_FILE.test(active)) ? [{ label: "Go to Type Definition", run: () => runCmd("typeDefinition") }, { label: "Go to Implementations", keys: keyOf("implementation"), run: () => runCmd("implementation") }, { label: "Find All References", keys: keyOf("lspReferences"), run: () => runCmd("lspReferences") }, { label: "Rename Symbol", keys: keyOf("lspRename"), run: () => runCmd("lspRename") }] : []),
     { label: "Quick Fix...", keys: keyOf("quickFix"), run: () => runCmd("quickFix") },
     "separator",
     { label: "Find", keys: keyOf("find"), run: () => runCmd("find") },
@@ -1544,6 +1567,7 @@ export default function Ide(p: IdeProps) {
               <button onClick={() => void runFile()} disabled={!canRun} title={canRun ? `Run ${active!.split("/").pop()} (${keyOf("run") ?? ""})` : "Open a file with code to run it"} className="flex h-7 items-center gap-1.5 rounded-md bg-nv px-2.5 font-medium text-on-nv hover:bg-nv-hover disabled:opacity-40"><Icon name="play" className="size-3.5" />Run</button>
             )}
             <button onClick={() => void goLive()} aria-pressed={isLive} title={isLive ? "Stop showing the page" : "Show the page and refresh it as you work"} className={`flex h-7 items-center gap-1.5 rounded-md px-2 ${isLive ? "text-nv-text" : "text-muted hover:text-fg"}`}><Icon name="live" className="size-4" />{isLive ? "Live" : "Go Live"}</button>
+            <button onClick={() => void format()} disabled={!active} aria-label="Format the file" title={`Format the file: spaces, indentation and line breaks (${keyOf("format") ?? ""})`} className="grid size-7 place-items-center rounded-md text-muted hover:text-fg disabled:opacity-40"><Icon name="tidy" className="size-4" /></button>
             <button onClick={() => setLayout({ preview: !previewOpen })} aria-pressed={previewOpen} aria-label="Preview beside the editor" title="Preview beside the editor" className={`grid size-7 place-items-center rounded-md ${previewOpen ? "text-nv-text" : "text-muted hover:text-fg"}`}><Icon name="eye" className="size-4" /></button>
           </div>
           </div>

@@ -198,7 +198,7 @@ describe("help while typing", () => {
     const { hover } = await call<{ hover: { text: string; line: number } }>("/lsp/hover", { path: "src/use.ts", line: 2, col: 23 });
     assert.match(hover.text, /add\(a: number, b: number\): number/);
     const text = 'const list = [1];\nlist.ma';
-    const { options } = await call<{ options: { label: string }[] }>("/lsp/complete", { path: "src/new.ts", line: 2, col: 8, unsaved: { "src/new.ts": text } });
+    const { completions: { options } } = await call<{ completions: { options: { label: string }[] } }>("/lsp/complete", { path: "src/new.ts", line: 2, col: 8, unsaved: { "src/new.ts": text } });
     assert.ok(options.some((o) => o.label === "map"));
     assert.ok(options.every((o) => o.label.toLowerCase().includes("ma")));
     const messy = 'import { add } from "./math";\nimport fs from "node:fs";\nadd(1, 2);\n';

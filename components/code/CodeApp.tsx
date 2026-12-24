@@ -20,7 +20,7 @@ import { PROFILES } from "@/local/policy";
 import type { RootInfo } from "@/local/protocol";
 import type { ShellResult } from "@/lib/shell";
 import type { ModelPort } from "@/lib/engine/types";
-import type { Files } from "@/lib/files";
+import type { Files, Picked } from "@/lib/files";
 import { checkSyntax, runShell } from "@/lib/shell";
 import { useAvailability } from "@/lib/availability";
 import { useServerInfo } from "@/lib/server-info";
@@ -42,7 +42,9 @@ import LocalTerminal from "./LocalTerminal";
 import OpenFolder from "./OpenFolder";
 import SandboxBar from "./SandboxBar";
 import GitPanel from "./GitPanel";
+import ImportRepo from "./ImportRepo";
 import Preview from "./Preview";
+import ShareProject from "./ShareProject";
 import Terminal, { type TermLine } from "./Terminal";
 import Transcript from "./Transcript";
 import { openRootSession } from "./OpenFolder";
@@ -182,6 +184,8 @@ function CodeBody() {
   const comparison = compared && compared.ws === activeId ? compared : null; // never shown in another session
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   // Each session keeps its own unsent draft.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draft = drafts[activeId ?? ""] ?? "";
@@ -723,6 +727,17 @@ function CodeBody() {
     setRev((n) => n + 1);
   }
 
+  /** A part of the page you pointed at: the draft starts with it, and you say what to change. */
+  function pointedAt(x: Picked, at: string) {
+    if (ide) setIdeLayout({ agent: true });
+    setDraft(`In ${at}, change this part (${x.selector}${x.text ? `, "${x.text.slice(0, 60)}"` : ""}):\n\`${x.html.length > 240 ? `${x.html.slice(0, 240)}…` : x.html}\`\n\n`);
+    setTimeout(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Ask DevSpace Code"]');
+      box?.focus();
+      box?.setSelectionRange(box.value.length, box.value.length);
+    }, 50);
+  }
+
   function startTemplate(id: string) {
     const t = TEMPLATES.find((x) => x.id === id)!;
     createWorkspace(t.id === "blank" ? "New session" : t.name, t.files);
@@ -833,6 +848,7 @@ function CodeBody() {
         <button key={t.id} onClick={() => startTemplate(t.id)} className={CHIP}>{t.name}</button>
       ))}
       <FolderButton onDone={setNote} className={CHIP}>Open a folder</FolderButton>
+      <button onClick={() => setImporting(true)} className={CHIP}>Import from GitHub</button>
     </>
   );
   // Classic: the greeting with the composer under it, centered; it slides to the bottom after the first prompt.
@@ -884,12 +900,24 @@ function CodeBody() {
           <p className="flex-1 text-sm font-medium">Preview{busy && <span className="ml-2 text-xs font-normal text-faint">updating as files change</span>}</p>
           <button onClick={() => setPreviewHiddenFor(activeId)} aria-label="Close preview" title="Close preview" className="text-muted hover:text-fg"><Icon name="x" className="size-4" /></button>
         </div>
-        <Preview files={files} />
+        <Preview files={files} onPick={pointedAt} />
       </aside>
     </div>
   ) : main;
   const topbar = (
     <TopbarRight>
+      {importing && <ImportRepo onClose={() => setImporting(false)} onDone={(r) => {
+        setImporting(false);
+        createWorkspace(r.title, r.files);
+        const n = Object.keys(r.files).length;
+        setNote(`Opened ${n} file${n === 1 ? "" : "s"} from GitHub${r.skipped ? `. ${r.skipped} left out (images, build output, lock files or over the limit)` : ""}.`);
+      }} />}
+      {sharing && ws && <ShareProject title={ws.title} files={ws.files} onClose={() => setSharing(false)} />}
+      {ws && !local && Object.keys(files).length > 0 && (
+        <button onClick={() => setSharing(true)} aria-label="Share or download this project" title="Share or download this project" className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-line px-2.5 text-sm text-muted transition-colors hover:text-fg lg:px-3">
+          <Icon name="share" className="size-4" /> <span className="hidden lg:inline">Share</span>
+        </button>
+      )}
       {canPreview && !ide && (
         <button onClick={() => setPreviewHiddenFor(sidePreview ? activeId : null)} aria-pressed={sidePreview} title={sidePreview ? "Hide the preview" : "Show the preview beside the chat"} className={`hidden h-9 items-center gap-2 rounded-lg border px-3 text-sm transition-colors xl:flex ${sidePreview ? "border-nv text-nv-text" : "border-line text-muted hover:text-fg"}`}>
           <Icon name="eye" className="size-4" /> Preview
@@ -933,7 +961,7 @@ function CodeBody() {
             <GitPanel git={ws.git} files={files} onCompare={onCompare} onOpen={onOpen} onChange={(git, next) => updateWorkspace(ws.id, (w) => (next ? userEdited({ ...w, git, files: next }, compareFiles(w.files, next).map((f) => f.path), Date.now(), "discarded changes in") : { ...w, git }))} />
           </div>
         )}
-        preview={local ? null : (now, page) => <Preview files={now} page={page} />}
+        preview={local ? null : (now, page) => <Preview files={now} page={page} onPick={pointedAt} />}
         live={running === ws.id ? live : null}
         pending={pending}
         onDecide={(x, verdict) => decide(x.index, [x.change], verdict)}

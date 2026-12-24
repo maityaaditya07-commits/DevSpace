@@ -16,13 +16,15 @@ import { lineMarks, type LineMark } from "./changes";
 import { Decoration, gutter, GutterMarker, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, highlightWhitespace, keymap, lineNumbers, rectangularSelection, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import type { StateAdapter } from "./editors";
-import { serviceErrors, serviceExtensions, type ServiceRef } from "./service";
+import { SERVED, serviceErrors, serviceExtensions, type ServiceRef } from "./service";
 import { assistExtensions, type AssistHooks } from "./ghost";
 import { selectAllMatches, selectNextMatch } from "./multi";
 import { bracketColors, indentGuides, stickyScroll } from "./scenery";
 import { emmetCompletions, webCompletions, webDiagnostics, webHoverBox } from "./web-editor";
 import { webLanguage } from "./weblang";
-import { lateLanguage } from "./languages";
+import { languageName, lateLanguage, pythonLibrary, serverKnows } from "./languages";
+import { readEditorSettings } from "./editor-settings";
+import { autoSpacing } from "./spacing";
 import { snippetSource } from "./snippets";
 import { detectIndent, detectLanguage, findMatches, type FindQuery, type LanguageId } from "./text";
 
@@ -139,7 +141,7 @@ const withFix = (list: Diagnostic[], assist?: AssistHooks): Diagnostic[] =>
   assist ? list.map((d) => ({ ...d, actions: [...(d.actions ?? []), { name: "Fix with AI", apply: (view: EditorView, from: number, to: number) => assist.fix(view, from, to, d.message) }] })) : list;
 
 function diagnostics(path: string, lang: LanguageId, assist?: AssistHooks, service?: ServiceRef): Extension[] {
-  return CHECKED.includes(lang) || webLanguage(path, lang) ? [linter((view) => findProblems(view.state, path, assist, service), { delay: 300 })] : [];
+  return CHECKED.includes(lang) || webLanguage(path, lang) || (service && SERVED.test(path)) ? [linter((view) => findProblems(view.state, path, assist, service), { delay: 300 })] : [];
 }
 
 // ---------------------------------------------------------------- find highlighting
@@ -340,10 +342,13 @@ export function editorAdapter(sink: Sink, assist?: AssistHooks, service?: Servic
         lintGutter(),
         diagnostics(path, lang, assist, service),
         help?.extensions ?? [],
+        service ? serverKnows.of(() => service.knows.has(path)) : [],
         help?.complete ? EditorState.languageData.of(() => [{ autocomplete: help.complete }]) : [],
         suggest ? EditorState.languageData.of(() => [{ autocomplete: suggest }]) : [],
         emmet ? EditorState.languageData.of(() => [{ autocomplete: emmet }]) : [],
         web ? webHoverBox(path, web) : [],
+        lang === "python" ? pythonLibrary : [],
+        autoSpacing(languageName(path, lang), () => readEditorSettings().autoSpacing),
         crlf.of(content.includes("\r\n")),
         assist ? assistExtensions(path, lang, assist) : [],
         indentUnit.of(indent),

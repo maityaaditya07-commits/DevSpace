@@ -186,7 +186,8 @@ export class LocalClient {
   gitLog = (root: string, limit = 50) => this.call<{ commits: GitCommit[] }>("GET", "/git/log" + this.q({ root, limit })).then((r) => r.commits);
   lspDiagnostics = (at: Place) => this.call<{ diagnostics: LspDiagnostic[] }>("POST", "/lsp/diagnostics", at).then((r) => r.diagnostics);
   lspHover = (at: Place) => this.call<{ hover: LspHover | null }>("POST", "/lsp/hover", at).then((r) => r.hover);
-  lspComplete = (at: Place) => this.call<LspCompletions>("POST", "/lsp/complete", at);
+  lspComplete = (at: Place) => this.call<{ completions: LspCompletions | null }>("POST", "/lsp/complete", at).then((r) => r.completions);
+  lspFormat = (at: Place) => this.call<{ edits: LspEdit[] | null }>("POST", "/lsp/format", at).then((r) => r.edits);
   lspSignature = (at: Place) => this.call<{ signature: LspSignature | null }>("POST", "/lsp/signature", at).then((r) => r.signature);
   lspDefinition = (at: Place, kind: LspTarget = "definition") => this.call<{ locations: LspLocation[] }>("POST", "/lsp/definition", { ...at, kind }).then((r) => r.locations);
   lspSymbols = (root: string, query: string, unsaved: Record<string, string> = {}) => this.call<{ symbols: LspSymbol[] }>("POST", "/lsp/symbols", { root, query, unsaved }).then((r) => r.symbols);

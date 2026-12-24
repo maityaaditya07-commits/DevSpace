@@ -25,7 +25,7 @@ const FONTS = [
   { label: "Fira Code (if installed)", value: '"Fira Code", ui-monospace, monospace' },
 ];
 
-const PLAIN_NAME: Record<keyof EditorSettings, string> = { fontFamily: "font", fontSize: "font size", lineHeight: "line height", tabSize: "tab size", wordWrap: "word wrap", whitespace: "whitespace marks", lineNumbers: "line numbers", stickyScroll: "sticky scroll", bracketColors: "coloured brackets", indentGuides: "indent guides", formatOnSave: "format on save", trimOnSave: "space trimming on save", finalNewline: "final line break" };
+const PLAIN_NAME: Record<keyof EditorSettings, string> = { fontFamily: "font", fontSize: "font size", lineHeight: "line height", tabSize: "tab size", wordWrap: "word wrap", whitespace: "whitespace marks", lineNumbers: "line numbers", stickyScroll: "sticky scroll", bracketColors: "coloured brackets", indentGuides: "indent guides", autoSpacing: "auto spacing", formatOnSave: "format on save", trimOnSave: "space trimming on save", finalNewline: "final line break" };
 
 const row = "flex items-center justify-between gap-4 border-b border-line px-4 py-2.5";
 const select = "h-8 rounded-md border border-line bg-bg px-2 text-[13px] outline-none focus:border-faint";
@@ -76,7 +76,7 @@ function EditorPage({ s, project }: { s: EditorSettings; project: Partial<Editor
   const set = Object.keys(project);
   const icons = useIconStyle();
   const { accent, setAccent } = useTheme();
-  const toggle = (label: string, hint: string, key: "wordWrap" | "whitespace" | "lineNumbers" | "stickyScroll" | "bracketColors" | "indentGuides" | "formatOnSave" | "trimOnSave" | "finalNewline") => (
+  const toggle = (label: string, hint: string, key: "wordWrap" | "whitespace" | "lineNumbers" | "stickyScroll" | "bracketColors" | "indentGuides" | "autoSpacing" | "formatOnSave" | "trimOnSave" | "finalNewline") => (
     <label className={row}>
       <span><span className="block text-fg">{label}</span><span className="text-xs text-faint">{hint}</span></span>
       <input type="checkbox" className="accent-nv" checked={s[key]} onChange={(e) => setEditorSettings({ [key]: e.target.checked })} />
@@ -117,6 +117,7 @@ function EditorPage({ s, project }: { s: EditorSettings; project: Partial<Editor
       {toggle("Sticky scroll", "Keep the function or block you are in at the top while scrolling", "stickyScroll")}
       {toggle("Coloured brackets", "Matching pairs share a colour", "bracketColors")}
       {toggle("Indent guides", "Thin lines that show each level of indentation", "indentGuides")}
+      {toggle("Auto spacing", "Press Enter and a=b+c becomes a = b + c. Undo takes it back", "autoSpacing")}
       {toggle("Format on save", "Tidy the code each time you save", "formatOnSave")}
       {toggle("Trim spaces on save", "Remove spaces at the ends of lines (not in Markdown)", "trimOnSave")}
       {toggle("End files with a line break", "Added on save when it is missing", "finalNewline")}

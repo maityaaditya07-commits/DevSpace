@@ -57,7 +57,7 @@ describe("JavaScript and TypeScript in the browser", () => {
     assert.match(thrown.err, /TypeError: Cannot read[^\n]*\n[^\n]*b\.js:2:\d+\)\n[^\n]*a\.js:3:\d+\)/);
     const typo = await run({ "a.ts": "let a = 1;\nlet b = ;" }, "a.ts");
     assert.match(typo.err, /SyntaxError: .*\(a\.ts:2:\d+\)/);
-    assert.match((await run({ "a.js": 'require("express")' }, "a.js")).err, /"express" can't be used in the browser/);
+    assert.match((await run({ "a.js": 'require("express")' }, "a.js")).err, /The package "express" couldn't be loaded/);
     assert.match((await run({ "a.js": "Promise.reject(new Error('late'))" }, "a.js")).err, /Error: late/);
     assert.match((await run({ "a.js": "setTimeout(() => { throw new Error('timer') }, 1)" }, "a.js")).err, /Error: timer/);
   });
