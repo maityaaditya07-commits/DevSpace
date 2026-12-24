@@ -37,7 +37,7 @@ function ChangeCard({ change, before, verdict, streaming, onDecide }: CardProps)
       {open && change.done && !verdict && <DiffView lines={lines} />}
       {!verdict && change.done && (
         <div className="flex gap-2 border-t border-line px-3 py-2">
-          <button onClick={() => onDecide("accepted")} className="rounded-lg bg-nv px-3 py-1 text-sm font-medium text-black transition-colors hover:bg-nv-hover">Accept</button>
+          <button onClick={() => onDecide("accepted")} className="rounded-lg bg-nv px-3 py-1 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover">Accept</button>
           <button onClick={() => onDecide("rejected")} className="rounded-lg border border-line px-3 py-1 text-sm transition-colors hover:border-faint">Reject</button>
         </div>
       )}
@@ -71,7 +71,7 @@ const Turn = memo(function Turn({ index, msg, streaming, decisions, files, onDec
           <ul className="space-y-1.5">
             {todos.map((t, i) => (
               <li key={i} className="flex items-start gap-2.5 text-[15px]">
-                <span className={`mt-1 grid size-4 shrink-0 place-items-center rounded border ${t.done ? "border-nv bg-nv text-black" : "border-line"}`}>{t.done && <Icon name="check" className="size-3" />}</span>
+                <span className={`mt-1 grid size-4 shrink-0 place-items-center rounded border ${t.done ? "border-nv bg-nv text-on-nv" : "border-line"}`}>{t.done && <Icon name="check" className="size-3" />}</span>
                 <span className={t.done ? "text-faint line-through" : ""}>{t.text}</span>
               </li>
             ))}
@@ -84,7 +84,7 @@ const Turn = memo(function Turn({ index, msg, streaming, decisions, files, onDec
       {asking.map((a, i) => (
         <p key={i} className="truncate rounded-lg border border-line px-3 py-1.5 font-mono text-sm text-muted">{a.tool} {JSON.stringify(a.args)}</p>
       ))}
-      {msg.note && <p className={`text-sm ${msg.interrupted ? "text-red-500" : "text-faint"}`}>{msg.note}</p>}
+      {msg.note && <p className={`text-sm ${msg.interrupted ? "text-danger" : "text-faint"}`}>{msg.note}</p>}
       {runs.map((cmd, i) => (
         <p key={i} className="truncate rounded-lg border border-line px-3 py-1.5 font-mono text-sm"><span className="text-nv-text">$ </span>{cmd}</p>
       ))}
@@ -103,7 +103,7 @@ const STATUS_CLASS: Record<ExecStatus, string> = {
   ok: "text-nv-text",
   applied: "text-nv-text",
   proposed: "text-muted",
-  error: "text-red-500",
+  error: "text-danger",
   blocked: "text-faint",
   skipped: "text-faint",
 };
@@ -143,7 +143,7 @@ const ToolCard = memo(function ToolCard({ msg, index, onCommand }: { msg: CodeMs
     const failed = calls.filter((c) => c.status === "error").length;
     if (msg.final) label = failed ? `Checks: ${failed} of ${calls.length} failed` : `Checks passed (${calls.length})`;
     else label = calls.slice(0, 3).map(describe).join(", ") + (calls.length > 3 ? ` and ${calls.length - 3} more` : "") + (failed ? ` · ${failed} failed` : "");
-    if (failed) tone = "text-red-500";
+    if (failed) tone = "text-danger";
     else if (msg.final) tone = "text-nv-text";
   }
   return (
@@ -174,7 +174,7 @@ const ToolCard = memo(function ToolCard({ msg, index, onCommand }: { msg: CodeMs
   );
 });
 
-const RISK_TONE: Record<string, string> = { low: "text-muted border-line", medium: "text-yellow-500 border-yellow-500/50", high: "text-orange-500 border-orange-500/60", critical: "text-red-500 border-red-500/70" };
+const RISK_TONE: Record<string, string> = { low: "text-muted border-line", medium: "text-yellow-500 border-yellow-500/50", high: "text-orange-500 border-orange-500/60", critical: "text-danger border-danger/70" };
 
 /** What the agent wants to do, how risky it is, and the choice. File changes can be inspected first. */
 function ApprovalCard({ exec, onAnswer }: { exec: Execution; onAnswer: (yes: boolean) => void }) {
@@ -185,12 +185,12 @@ function ApprovalCard({ exec, onAnswer }: { exec: Execution; onAnswer: (yes: boo
     <div className="space-y-2 border-t border-nv/60 px-3 py-2.5 text-sm">
       <div className="flex items-start gap-2">
         <p className="min-w-0 flex-1 break-all font-mono text-[13px]">{command !== null ? <><span className="text-nv-text">$ </span>{command}</> : /^(browser|desktop)_/.test(exec.tool) ? `${exec.tool.replace("_", ": ").replace(/_/g, " ")}${exec.input.ref !== undefined ? ` (element ${String(exec.input.ref)})` : ""}` : `${change?.content === null ? "Delete" : "Write"} ${change?.path ?? String(exec.input.path ?? "")}`}</p>
-        {exec.risk && <span className={`shrink-0 rounded border px-1.5 text-[11px] uppercase ${RISK_TONE[exec.risk] ?? RISK_TONE.low}`}>{exec.risk} risk</span>}
+        {exec.risk && <span className={`shrink-0 rounded border px-1.5 text-[11px] first-letter:uppercase ${RISK_TONE[exec.risk] ?? RISK_TONE.low}`}>{exec.risk} risk</span>}
       </div>
       <p className="text-muted">{exec.output.replace(/^Waiting for the user to approve: /, "Needs your approval: ")}</p>
       {change && change.content !== null && diff && <div className="max-h-64 overflow-auto rounded border border-line"><DiffView lines={diffLines(change.before ?? "", change.content)} /></div>}
       <div className="flex gap-2">
-        <button onClick={() => onAnswer(true)} className="rounded-lg bg-nv px-3 py-1 font-medium text-black transition-colors hover:bg-nv-hover">{command !== null ? "Run" : "Allow"}</button>
+        <button onClick={() => onAnswer(true)} className="rounded-lg bg-nv px-3 py-1 font-medium text-on-nv transition-colors hover:bg-nv-hover">{command !== null ? "Run" : "Allow"}</button>
         <button onClick={() => onAnswer(false)} className="rounded-lg border border-line px-3 py-1 transition-colors hover:border-faint">{command !== null ? "Don't run" : "Don't allow"}</button>
         {change && change.content !== null && <button onClick={() => setDiff((v) => !v)} className="ml-auto text-xs text-muted hover:text-fg">{diff ? "Hide changes" : "Show changes"}</button>}
       </div>
@@ -236,7 +236,7 @@ export default function Transcript({ msgs, liveLast, decisions, files, planReady
       {planReady && (
         <div className="rise-fast flex flex-wrap items-center gap-3 rounded-xl border border-nv/60 p-4">
           <p className="min-w-0 flex-1 text-[15px]">Plan ready. Approve it to start making changes.</p>
-          <button onClick={onApprovePlan} className="rounded-lg bg-nv px-4 py-2 text-sm font-medium text-black transition-colors hover:bg-nv-hover">Approve and build</button>
+          <button onClick={onApprovePlan} className="rounded-lg bg-nv px-4 py-2 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover">Approve and build</button>
         </div>
       )}
     </div>

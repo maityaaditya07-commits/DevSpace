@@ -2,25 +2,40 @@
 
 /* Semantic tokens: every component uses these, so the light theme is just a second set of values. */
 :root {
-  /* Graded near-black: surfaces step up evenly, so panels separate without hard edges. */
-  --bg: #0a0a0a;
-  --side: #0d0d0d;
-  --surface: #161616;
-  --surface-2: #212121;
-  --line: #292929;
-  --fg: #ededed;
-  --muted: #a6a6a6;
-  --faint: #7a7a7a;
+  /* Graphite, a breath of green in it. Surfaces step up evenly; hairlines are the text colour at low opacity. */
+  --bg: #101110;
+  --side: #0b0c0b;
+  --surface: #1a1b1a;
+  --surface-2: #252725;
+  --raised: #191a19;
+  --raised-bg: #121312;
+  --raised-1: #232523;
+  --raised-2: #2e312e;
+  --line: rgba(236, 240, 233, 0.1);
+  --fg: #eeefec;
+  --muted: #a9aca6;
+  --faint: #868a83;
   --nv: #76b900;
-  --nv-hover: #8ad400;
-  --nv-text: #76b900;
-  --code-bg: #0f0f0f;
-  --glow: rgba(118, 185, 0, 0.16);
+  --nv-hover: #86cc0a;
+  --nv-text: #84c414;
+  --on-nv: #0d1203;
+  --danger: #f0716f;
+  --danger-fill: #c93a3a;
+  --on-danger: #fff;
+  --scrim: rgba(4, 5, 4, 0.62);
+  --code-bg: #0c0d0c;
+  /* The demo website inside the landing page's product view keeps its own colours in both themes. */
+  --shop-ink: #f8efe2;
+  --shop-dark: #160d07;
+  --shop-amber: #e2a04f;
+  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --lift: var(--edge), 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -12px rgba(0, 0, 0, 0.5);
+  --lift-pop: var(--edge), 0 2px 6px rgba(0, 0, 0, 0.3), 0 24px 56px -12px rgba(0, 0, 0, 0.65);
   --diff-add-bg: rgba(34, 120, 40, 0.3);
   --diff-add: #86efac;
   --diff-del-bg: rgba(160, 40, 40, 0.3);
   --diff-del: #fca5a5;
-  --syn-kw: #76b900;
+  --syn-kw: #84c414;
   --syn-str: #e7c07a;
   --syn-num: #d19a66;
   --syn-fn: #7cc4ff;
@@ -29,17 +44,23 @@
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --bg: #fff;
-  --side: #f8f8f7;
-  --surface: #f4f4f3;
-  --surface-2: #eaeae8;
-  --line: #e4e4e2;
-  --fg: #171717;
-  --muted: #525252;
-  --faint: #737373;
+  --bg: #fbfbfa;
+  --side: #f5f5f3;
+  --surface: #f0f0ee;
+  --surface-2: #e6e6e3;
+  --raised: #fff;
+  --line: rgba(23, 27, 20, 0.12);
+  --fg: #171915;
+  --muted: #50544c;
+  --faint: #696d65;
   --nv-text: #3d6200;
-  --code-bg: #f6f6f6;
-  --glow: rgba(118, 185, 0, 0.2);
+  --danger: #b42323;
+  --danger-fill: #b42323;
+  --scrim: rgba(23, 27, 20, 0.32);
+  --code-bg: #f5f5f3;
+  --edge: inset 0 0 0 0 transparent;
+  --lift: 0 1px 2px rgba(23, 27, 20, 0.05), 0 12px 32px -12px rgba(23, 27, 20, 0.12);
+  --lift-pop: 0 2px 6px rgba(23, 27, 20, 0.06), 0 24px 56px -12px rgba(23, 27, 20, 0.22);
   --diff-add-bg: #dcfce7;
   --diff-add: #166534;
   --diff-del-bg: #fee2e2;
@@ -52,12 +73,16 @@
   --syn-attr: #0f6a7a;
   color-scheme: light;
 }
+/* Menus and dialogs sit above the page: their hover and selected steps start from the raised colour. */
+.raised { background: var(--raised); }
+:root:not([data-theme="light"]) .raised { --surface: var(--raised-1); --surface-2: var(--raised-2); --bg: var(--raised-bg); }
 
 @theme inline {
   --color-bg: var(--bg);
   --color-side: var(--side);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-raised: var(--raised);
   --color-line: var(--line);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
@@ -66,11 +91,20 @@
   --color-code: var(--code-bg);
   --color-nv: var(--nv);
   --color-nv-hover: var(--nv-hover);
+  --color-on-nv: var(--on-nv);
+  --color-danger: var(--danger);
+  --color-danger-fill: var(--danger-fill);
+  --color-on-danger: var(--on-danger);
+  --color-scrim: var(--scrim);
+  --shadow-edge: var(--edge);
+  --shadow-card: var(--lift);
+  --shadow-pop: var(--lift-pop);
   --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Newsreader", ui-serif, Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
+html, body { overflow-x: clip; }
 html {
   background: var(--bg);
   color: var(--fg);
@@ -87,7 +121,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 }
 ::selection {
   background: var(--color-nv);
-  color: #000;
+  color: var(--on-nv);
 }
 /* Base layer so utilities such as outline-none can override it (e.g. inside rounded composers). */
 @layer base {
@@ -95,6 +129,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
     outline: 2px solid var(--color-nv);
     outline-offset: 2px;
   }
+  /* Text fields drop the outline for a soft ring, so focus is always visible. */
+  :is(input, select):focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--nv) 28%, transparent); }
+  h1, h2, h3 { text-wrap: balance; }
 }
 
 /* ---- Motion: one entrance language and one easing curve, disabled for reduced-motion users ---- */
@@ -103,7 +140,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
   --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
 }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-@keyframes blur-in { from { opacity: 0; filter: blur(6px); transform: translateY(6px); } to { opacity: 1; filter: none; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: scale(0.82); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes popover { from { opacity: 0; transform: translateY(6px) scale(0.97); } to { opacity: 1; transform: none; } }
@@ -111,11 +147,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @keyframes breathe { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(1.07); opacity: 1; } }
 @keyframes caret { 50% { opacity: 0; } }
-@keyframes glow { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
 
 .rise { animation: rise 0.5s var(--ease) both; animation-delay: var(--d, 0ms); }
 .rise-fast { animation: rise 0.26s var(--ease) both; }
-.blur-in { animation: blur-in 0.6s var(--ease) both; animation-delay: var(--d, 0ms); }
 .pop { animation: pop 0.55s var(--ease-spring) both; animation-delay: var(--d, 0ms); }
 .fade-in { animation: fade 0.3s var(--ease) both; }
 .popover { animation: popover 0.16s var(--ease) both; transform-origin: bottom; }
@@ -130,7 +164,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
 /* On phones the greeting needs most of the height: the space under the composer gives way. */
 @media (max-width: 639px) { .slide-space { --slide-grow: 0.15; } }
 .breathe { animation: breathe 3.2s ease-in-out infinite; }
-.glow { animation: glow 5s ease-in-out infinite; }
 .caret { animation: caret 1s steps(1) infinite; }
 .shimmer {
   background: linear-gradient(90deg, var(--faint) 30%, var(--fg) 50%, var(--faint) 70%) 0 0 / 200% 100%;
@@ -148,15 +181,26 @@ button, a { -webkit-tap-highlight-color: transparent; }
   button:not(:disabled):active { scale: 0.97; }
 }
 /* The mode switcher's pill glides to the selected mode. */
-.mode-pill { transition: left 0.35s var(--ease), width 0.35s var(--ease), opacity 0.2s var(--ease); }
-.reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.6s var(--ease), transform 0.6s var(--ease); transition-delay: var(--d, 0ms); }
-.reveal.in { opacity: 1; transform: none; }
+.mode-pill { transition: transform 0.3s var(--ease), opacity 0.2s var(--ease); }
+/* The logo's silhouette, straight on the left and round on the right. Only the send button wears it. */
+.d-shape { border-radius: 28% 50% 50% 28%; }
+.shop { background: var(--shop-dark); color: var(--shop-ink); }
+.shop-shade { background: linear-gradient(to top, var(--shop-dark) 20%, color-mix(in srgb, var(--shop-dark) 70%, transparent) 36%, transparent 62%); }
+.shop-button { background: var(--shop-amber); color: var(--shop-dark); }
+/* Hairline figures (landing page) take the page's own colours. */
+.figure {
+  --hairline-plate: var(--bg);
+  --hairline-hi: var(--nv-text);
+  --hairline-edge: var(--muted);
+  --hairline-mid: var(--faint);
+  --hairline-lo: var(--surface-2);
+}
+.login-figure { --hairline-plate: var(--side); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
   button:not(:disabled):active { scale: none; }
-  .rise, .rise-fast, .blur-in, .pop, .fade-in, .popover, .sheet-up, .panel-in, .ide-in, .breathe, .glow, .caret, .shimmer { animation: none; }
+  .rise, .rise-fast, .pop, .fade-in, .popover, .sheet-up, .panel-in, .ide-in, .breathe, .caret, .shimmer { animation: none; }
   .shimmer { color: var(--muted); background: none; }
-  .reveal { opacity: 1; transform: none; }
 }
 
 /* ---- Markdown inside assistant messages (serif prose, like a book page) ---- */
@@ -176,11 +220,13 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .md :not(pre) > code { background: var(--surface); border-radius: 0.25rem; padding: 0.1rem 0.35rem; font-size: 0.9em; font-family: var(--font-mono); }
 .md pre code { font-family: var(--font-mono); }
 .md table { display: block; overflow-x: auto; border-collapse: collapse; }
-.md th, .md td { border: 1px solid var(--line); padding: 0.4rem 0.75rem; }
+.md th, .md td { border-bottom: 1px solid var(--line); padding: 0.5rem 1.5rem 0.5rem 0; text-align: start; vertical-align: top; }
+.md th { font-weight: 500; color: var(--muted); }
+.md tr:last-child td { border-bottom: 0; }
 /* Phones: tables scroll sideways inside their box instead of squeezing every column into a few letters. */
 @media (max-width: 639px) {
   .md table { font-size: 0.875rem; line-height: 1.4; -webkit-overflow-scrolling: touch; }
-  .md th, .md td { min-width: 6.5rem; padding: 0.35rem 0.5rem; }
+  .md th, .md td { min-width: 6.5rem; padding: 0.4rem 0.75rem 0.4rem 0; }
 }
 .md hr { border-color: var(--line); }
 

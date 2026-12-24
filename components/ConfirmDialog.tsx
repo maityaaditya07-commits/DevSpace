@@ -32,7 +32,7 @@ export default function ConfirmDialog({ title, message, confirmLabel = "Delete",
           <button
             ref={confirmRef}
             onClick={onConfirm}
-            className={`h-9 rounded-lg px-4 text-sm font-medium transition-opacity hover:opacity-90 ${danger ? "bg-red-600 text-white" : "bg-nv text-black"}`}
+            className={`h-9 rounded-lg px-4 text-sm font-medium transition-opacity hover:opacity-90 ${danger ? "bg-danger-fill text-on-danger" : "bg-nv text-on-nv"}`}
           >
             {confirmLabel}
           </button>

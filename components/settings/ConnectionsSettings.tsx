@@ -9,7 +9,7 @@ import { useConnections, type Connections } from "@/lib/settings";
 import { streamChat } from "@/lib/stream";
 
 const input = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-[15px] outline-none transition-colors focus:border-nv";
-const button = "h-9 rounded-lg border border-line px-4 text-sm font-medium transition-colors hover:border-nv disabled:opacity-40";
+const button = "h-9 rounded-lg border border-line px-4 text-sm font-medium transition-colors hover:border-faint disabled:opacity-40";
 const Label = ({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) => <label htmlFor={htmlFor} className="block text-sm text-muted">{children}</label>;
 
 /** Sends one tiny message and stops at the first word: proves the model answers, not only that the URL exists. */
@@ -119,7 +119,7 @@ function EndpointRow({ e, status, onTest, onChange, onRemove }: { e: Endpoint; s
         </span>
         <span className="text-xs text-muted">{e.models.length} model{e.models.length === 1 ? "" : "s"}</span>
         <button className="h-8 rounded-lg px-2 text-sm text-muted hover:text-fg" onClick={() => setEditing((v) => !v)} aria-expanded={editing}>{editing ? "Done" : "Edit"}</button>
-        <button className="h-8 rounded-lg px-2 text-sm text-muted hover:text-red-500" onClick={onRemove} aria-label={`Remove ${e.name}`}>Remove</button>
+        <button className="h-8 rounded-lg px-2 text-sm text-muted hover:text-danger" onClick={onRemove} aria-label={`Remove ${e.name}`}>Remove</button>
       </div>
       {editing && <ModelChooser url={e.url} keyValue={e.key} chosen={e.models} onChosen={(models) => onChange({ ...e, models })} />}
       <div className="flex items-center gap-3">
@@ -166,10 +166,10 @@ function AddEndpoint({ taken, onAdd }: { taken: string[]; onAdd: (e: Endpoint) =
         <Label htmlFor="ep-key">Key (if the service needs one)</Label>
         <input id="ep-key" className={input} type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
       </div>
-      {url && !clean && <p className="text-sm text-red-500">Enter an address starting with http:// or https://.</p>}
+      {url && !clean && <p className="text-sm text-danger">Enter an address starting with http:// or https://.</p>}
       {clean && <ModelChooser key={clean} url={clean} keyValue={key} chosen={models} onChosen={setModels} />}
       <div className="flex gap-2">
-        <button className="h-9 rounded-lg bg-nv px-4 text-sm font-medium text-black disabled:opacity-40" disabled={!clean || !models.length} onClick={() => { onAdd({ id: endpointId(name || "endpoint", taken), name: name.trim() || new URL(clean).host, url: clean, key: key.trim(), models }); reset(); }}>
+        <button className="h-9 rounded-lg bg-nv px-4 text-sm font-medium text-on-nv disabled:opacity-40" disabled={!clean || !models.length} onClick={() => { onAdd({ id: endpointId(name || "endpoint", taken), name: name.trim() || new URL(clean).host, url: clean, key: key.trim(), models }); reset(); }}>
           Add {models.length ? `${models.length} model${models.length === 1 ? "" : "s"}` : ""}
         </button>
         <button className={button} onClick={reset}>Cancel</button>

@@ -78,7 +78,7 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
 
   return (
     <div
-      className="rounded-3xl border border-line bg-surface shadow-[0_10px_40px_rgba(0,0,0,0.25)] transition-colors focus-within:border-faint"
+      className="rounded-[20px] border border-line bg-raised shadow-card transition-colors focus-within:border-fg/25"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -137,7 +137,7 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
             <Icon name="plus" />
           </button>
           {menu && (
-              <div role="menu" className="fade-in absolute bottom-11 left-0 z-20 w-64 rounded-xl border border-line bg-surface p-1 shadow-lg">
+              <div role="menu" className="fade-in absolute bottom-11 left-0 z-20 w-64 rounded-xl border border-line raised p-1 shadow-pop">
                 <button role="menuitem" onClick={() => { setMenu(false); picker.current?.click(); }} className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-2">
                   <Icon name="file" className="mt-0.5 size-4 shrink-0 text-muted" />
                   <span>Upload files<span className="block text-xs text-faint">Photos, PDFs, audio, video, text and code</span></span>
@@ -164,10 +164,10 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
         <div className="flex-1" />
         {dictation.state === "recording" && (
           <span className="flex items-center gap-2 text-sm text-muted" role="status" aria-live="polite">
-            <span className="size-2 rounded-full bg-red-500 breathe" aria-hidden />
+            <span className="size-2 rounded-full bg-danger breathe" aria-hidden />
             <span className="tabular-nums">{Math.floor(dictation.seconds / 60)}:{String(dictation.seconds % 60).padStart(2, "0")}</span>
             <span className="h-1.5 w-12 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-              <span className="block h-full bg-nv transition-[width] duration-100" style={{ width: `${Math.round(dictation.level * 100)}%` }} />
+              <span className="block h-full origin-left bg-nv transition-transform duration-100" style={{ transform: `scaleX(${dictation.level})` }} />
             </span>
             <button onClick={dictation.cancel} aria-label="Cancel dictation" title="Cancel (discard the recording)" className="grid size-7 place-items-center rounded-lg text-faint hover:bg-surface-2 hover:text-fg">
               <Icon name="x" className="size-4" />
@@ -199,7 +199,7 @@ export default function Composer({ mode, webAllowed = true, value, onChange, onS
             <span className="size-3 rounded-sm bg-fg" />
           </button>
         ) : (
-          <button onClick={onSend} disabled={!canSend} aria-label="Send message" className="grid size-9 shrink-0 place-items-center rounded-xl bg-nv text-black transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
+          <button onClick={onSend} disabled={!canSend} aria-label="Send message" className="d-shape grid size-9 shrink-0 place-items-center bg-nv text-on-nv transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
             <Icon name="arrowUp" className="size-5" />
           </button>
         )}

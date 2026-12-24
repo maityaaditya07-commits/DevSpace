@@ -5,7 +5,7 @@ import { Screen, type Span } from "@/lib/ansi";
 import type { LocalClient, ProcInfo, SessionInfo } from "@/lib/local/client";
 
 const COLOR: Record<string, string> = {
-  faint: "text-faint", red: "text-red-500", green: "text-nv-text", yellow: "text-yellow-500", blue: "text-blue-500", magenta: "text-fuchsia-500", cyan: "text-cyan-500", fg: "text-fg",
+  faint: "text-faint", red: "text-danger", green: "text-nv-text", yellow: "text-yellow-500", blue: "text-blue-500", magenta: "text-fuchsia-500", cyan: "text-cyan-500", fg: "text-fg",
 };
 const STATUS: Record<ProcInfo["status"], string> = { running: "Running", done: "Completed", failed: "Failed", killed: "Stopped", timeout: "Timed out" };
 
@@ -165,7 +165,7 @@ export default function LocalTerminal({ client, root, folders, pendingCommand, o
         <button onClick={() => void toggleSplit()} aria-pressed={!!splitSession} title="Split terminal" className={`shrink-0 rounded px-1.5 py-0.5 ${splitSession ? "bg-surface-2 text-fg" : "text-muted hover:text-fg"}`}>Split</button>
         <button onClick={() => setShowEnv((v) => !v)} aria-pressed={showEnv} className={`shrink-0 rounded px-1.5 py-0.5 ${showEnv ? "bg-surface-2 text-fg" : "text-muted hover:text-fg"}`}>Env</button>
       </div>
-      {error && <p className="px-3 py-1 font-sans text-xs text-red-500">{error}</p>}
+      {error && <p className="px-3 py-1 font-sans text-xs text-danger">{error}</p>}
       {showEnv && <EnvPanel client={client} root={currentRoot} />}
       <div className="flex min-h-0 flex-1">
         {current ? <Session key={current.id} client={client} root={currentRoot} session={current} onExplainFailure={onExplainFailure} /> : <div className="flex-1" />}
@@ -270,7 +270,7 @@ function Session({ client, root, session, onExplainFailure }: { client: LocalCli
         {lines.map((line, i) => <div key={i} className="min-h-[19px]">{line.map((s: Span, j) => <span key={j} className={`${s.color ? COLOR[s.color] : ""} ${s.bold ? "font-semibold" : ""}`}>{s.text}</span>)}</div>)}
         {isAgent && lines.length <= 1 && <p className="font-sans text-xs text-faint">Commands the agent runs appear here.</p>}
       </div>
-      {problem && <p className="px-3 font-sans text-xs text-red-500">{problem}</p>}
+      {problem && <p className="px-3 font-sans text-xs text-danger">{problem}</p>}
       <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
         <span className="max-w-[40%] shrink-0 truncate text-faint" title={info.cwd || "."}>{running ? ">" : `${info.cwd || "."} $`}</span>
         <input
@@ -287,16 +287,16 @@ function Session({ client, root, session, onExplainFailure }: { client: LocalCli
         />
         {running ? (
           <span className="flex shrink-0 gap-1 font-sans text-xs">
-            <button onClick={() => void client.sendSignal(session.id, "SIGINT").catch(() => {})} title="Ctrl+C" className="rounded border border-line px-1.5 py-0.5 hover:border-nv">Ctrl+C</button>
-            <button onClick={() => void client.sendSignal(session.id, "SIGKILL").catch(() => {})} className="rounded border border-line px-1.5 py-0.5 text-red-500 hover:border-red-500">Kill</button>
+            <button onClick={() => void client.sendSignal(session.id, "SIGINT").catch(() => {})} title="Ctrl+C" className="rounded border border-line px-1.5 py-0.5 hover:border-faint">Ctrl+C</button>
+            <button onClick={() => void client.sendSignal(session.id, "SIGKILL").catch(() => {})} className="rounded border border-line px-1.5 py-0.5 text-danger hover:border-danger">Kill</button>
           </span>
         ) : last && (
-          <span className={`flex shrink-0 items-center gap-1.5 font-sans text-xs ${last.status === "done" ? "text-nv-text" : "text-red-500"}`}>
+          <span className={`flex shrink-0 items-center gap-1.5 font-sans text-xs ${last.status === "done" ? "text-nv-text" : "text-danger"}`}>
             <span>{STATUS[last.status]}{last.code !== null ? ` · exit ${last.code}` : ""}{last.endedAt ? ` · ${((last.endedAt - last.startedAt) / 1000).toFixed(1)} s` : ""}</span>
             {last.status === "failed" && onExplainFailure && (
               <button
                 onClick={() => onExplainFailure(last.command, last.code, lines.slice(-30).map((l) => l.map((s) => s.text).join("")).join("\n"))}
-                className="rounded border border-line px-1.5 py-0.5 text-[11px] text-fg hover:border-nv"
+                className="rounded border border-line px-1.5 py-0.5 text-[11px] text-fg hover:border-faint"
               >
                 Explain
               </button>
@@ -344,9 +344,9 @@ function EnvPanel({ client, root }: { client: LocalClient; root: string }) {
       <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) void save({ [name.trim()]: value }); }} className="flex gap-1.5">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="NAME" aria-label="Variable name" className="h-7 w-32 rounded-md border border-line bg-bg px-2 font-mono outline-none focus:border-nv" />
         <input value={value} onChange={(e) => setValue(e.target.value)} type="password" placeholder="value" aria-label="Variable value" className="h-7 min-w-0 flex-1 rounded-md border border-line bg-bg px-2 font-mono outline-none focus:border-nv" />
-        <button disabled={!name.trim()} className="rounded-md bg-nv px-2 text-black disabled:opacity-40">Set</button>
+        <button disabled={!name.trim()} className="rounded-md bg-nv px-2 text-on-nv disabled:opacity-40">Set</button>
       </form>
-      {problem && <p className="text-red-500">{problem}</p>}
+      {problem && <p className="text-danger">{problem}</p>}
     </div>
   );
 }

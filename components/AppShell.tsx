@@ -2,7 +2,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icons";
 import { Brand } from "./Logo";
@@ -81,14 +81,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (!user) return null; // loading, or redirecting to /login
   const closeMenu = () => setOpen(false);
-  const menuItem = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[15px] transition-colors hover:bg-surface";
+  const menuItem = "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-surface";
 
   return (
     <Shell.Provider value={{ slot, topSlot, closeMenu, openSettings: (tab = "account") => setSettings(tab), setBare }}>
       <div className="flex h-dvh">
-        {open && <div className={`fade-in fixed inset-0 z-30 bg-black/60 ${bare ? "" : "md:hidden"}`} onClick={closeMenu} aria-hidden />}
+        {open && <div className={`fade-in fixed inset-0 z-30 bg-scrim ${bare ? "" : "md:hidden"}`} onClick={closeMenu} aria-hidden />}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col gap-3 border-r border-line bg-side p-3 transition-[transform,width] duration-300 ${bare ? "" : `md:static md:translate-x-0 ${collapsed ? "md:w-14 md:items-center md:px-2" : "md:w-[260px]"}`} ${open ? "translate-x-0" : "-translate-x-full"}`}
+          className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col gap-3 border-r border-line bg-side p-3 transition-transform duration-300 ${bare ? "" : `md:static md:translate-x-0 ${collapsed ? "md:w-14 md:items-center md:px-2" : "md:w-[260px]"}`} ${open ? "translate-x-0" : "-translate-x-full"}`}
         >
           <div className={`flex items-center ${narrow ? "md:flex-col md:gap-3" : "justify-between"} px-1 pt-1`}>
             <Link href="/chat" aria-label="Home" onClick={closeMenu}>
@@ -97,7 +97,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <button
               onClick={() => setStored("sidebar_collapsed", collapsed ? "0" : "1")}
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="hidden size-8 place-items-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-fg md:grid"
+              className="hidden size-8 place-items-center rounded-lg text-faint transition-colors hover:bg-surface hover:text-fg md:grid"
             >
               <Icon name="sidebar" className="size-[18px]" />
             </button>
@@ -113,7 +113,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <button onClick={toggle} aria-label="Account menu" className={`flex w-full items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-surface ${narrow ? "md:justify-center" : ""}`}>
                 <UserAvatar user={user} size={32} />
                 <span className={`min-w-0 flex-1 ${narrow ? "md:hidden" : ""}`}>
-                  <span className="block truncate text-[15px] font-medium">{user.name}</span>
+                  <span className="block truncate text-sm font-medium">{user.name}</span>
                   <span className="block truncate text-xs text-faint">{user.email}</span>
                 </span>
               </button>
@@ -157,40 +157,27 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Chat · Cowork · Code, with a pill that glides to the selected mode. */
+/** Chat, Cowork and Code in equal columns, with a pill that glides to the selected one. */
 function ModeSwitch({ pathname, onNavigate }: { pathname: string; onNavigate: () => void }) {
-  const nav = useRef<HTMLElement>(null);
-  const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   const current = MODES.findIndex(({ match }) => match.some((m) => pathname.startsWith(m)));
-  useLayoutEffect(() => {
-    const el = nav.current;
-    if (!el) return;
-    const measure = () => {
-      const link = el.querySelectorAll<HTMLElement>("a")[current];
-      setPill(link ? { left: link.offsetLeft, width: link.offsetWidth } : null);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [current]);
   return (
-    <nav ref={nav} aria-label="Mode" className="relative flex rounded-full border border-line bg-bg p-1">
-      <span aria-hidden className="mode-pill absolute inset-y-1 rounded-full bg-surface-2" style={pill ? { left: pill.left, width: pill.width } : { opacity: 0 }} />
-      {MODES.map(({ label, href }, i) => {
-        const active = i === current;
-        return (
-          <Link
-            key={href}
-            href={href}
-            onClick={onNavigate}
-            aria-current={active ? "page" : undefined}
-            className={`relative rounded-full px-2.5 py-1.5 text-sm font-medium transition-colors min-[400px]:px-4 sm:px-5 sm:text-[15px] ${active ? "text-fg" : "text-muted hover:text-fg"}`}
-          >
-            {label}
-          </Link>
-        );
-      })}
+    <nav aria-label="Mode" className="relative grid grid-cols-3 rounded-[10px] bg-surface p-[3px]">
+      <span
+        aria-hidden
+        className="mode-pill absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-[7px] bg-surface-2 shadow-edge [[data-theme=light]_&]:bg-raised [[data-theme=light]_&]:shadow-card"
+        style={current < 0 ? { opacity: 0 } : { transform: `translateX(${current * 100}%)` }}
+      />
+      {MODES.map(({ label, href }, i) => (
+        <Link
+          key={href}
+          href={href}
+          onClick={onNavigate}
+          aria-current={i === current ? "page" : undefined}
+          className={`relative rounded-[7px] px-2.5 py-1 text-center text-sm font-medium leading-6 transition-colors min-[400px]:px-4 sm:px-5 ${i === current ? "text-fg" : "text-muted hover:text-fg"}`}
+        >
+          {label}
+        </Link>
+      ))}
     </nav>
   );
 }

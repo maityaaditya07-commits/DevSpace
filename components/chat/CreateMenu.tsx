@@ -94,7 +94,7 @@ export default function CreateMenu({ value, onChange, voice, onVoice }: { value:
               const list = options.filter(g.has);
               return (
                 <div key={g.kind} className="border-t border-line pt-1">
-                  <p className="flex items-center gap-1.5 px-3 pb-0.5 pt-1 text-xs font-medium uppercase tracking-wide text-faint">
+                  <p className="flex items-center gap-1.5 px-3 pb-0.5 pt-1 text-xs font-medium text-faint">
                     <Icon name={g.icon} className="size-3.5" /> {g.label}
                   </p>
                   {!list.length && <p className="px-3 py-1.5 text-xs text-faint">No free service offers this.</p>}

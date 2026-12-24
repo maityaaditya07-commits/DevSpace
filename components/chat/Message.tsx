@@ -25,7 +25,7 @@ export function CodeBlock({ children }: { children?: React.ReactNode }) {
 
   return (
     <div className="relative overflow-hidden rounded-xl border border-line bg-code font-sans">
-      <button onClick={copy} className="absolute right-2 top-2 rounded px-2 py-1 text-xs text-muted transition-colors hover:text-fg">
+      <button onClick={copy} className="absolute right-2 top-2 rounded-md bg-code px-2 py-1 text-xs text-muted transition-colors hover:text-fg">
         {copied ? "Copied" : "Copy"}
       </button>
       <pre ref={ref} className="overflow-x-auto p-4 pr-16 font-mono text-sm leading-6">
@@ -69,8 +69,8 @@ function ReplyInfo({ msg }: { msg: ChatMsg }) {
     ? `${(u!.input ?? 0).toLocaleString()} tokens read (your message and the conversation) + ${(u!.output ?? 0).toLocaleString()} written, as reported by the provider. ${u!.free ? "This model runs on a free tier (or on your own machine), so it cost you nothing." : "This model runs on your own connection: its provider's prices apply."}`
     : "The provider did not report token counts for this reply.";
   return (
-    <span className="ml-2 truncate text-xs text-faint" title={detail}>
-      {parts.join(" · ")}
+    <span className="ml-2 flex min-w-0 gap-3 overflow-hidden whitespace-nowrap text-xs text-faint" title={detail}>
+      {parts.map((p, i) => <span key={i} className={i ? "shrink-0" : "truncate"}>{p}</span>)}
     </span>
   );
 }
@@ -164,9 +164,9 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
       {streaming && !msg.content && !msg.media && <p role="status" className="shimmer font-serif text-lg">{msg.status ? `${msg.status}${msg.thinking ? ` ${msg.thinking.seconds}s` : ""}` : (msg.thinking ? `Thinking… ${msg.thinking.seconds}s` : "Thinking…")}</p>}
       {msg.failed ? (
         <div className="space-y-2">
-          <p role="alert" className="text-red-500">{msg.content}</p>
+          <p role="alert" className="text-danger">{msg.content}</p>
           {onSettings && /Settings/.test(msg.content) && (
-            <button onClick={onSettings} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-nv">Open Settings</button>
+            <button onClick={onSettings} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-faint">Open Settings</button>
           )}
         </div>
       ) : (
@@ -177,7 +177,7 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
             <button
               key={i}
               onClick={() => onOpenArtifact?.(s.key)}
-              className="flex w-full items-center gap-4 rounded-2xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-nv"
+              className="flex w-full items-center gap-4 rounded-2xl border border-line bg-raised px-4 py-3 text-left shadow-card transition-colors hover:border-faint"
             >
               <span className="grid size-10 place-items-center rounded-lg bg-surface-2"><Icon name={(s as ArtifactSegment).type === "code" ? "code" : "layers"} className="size-5" /></span>
               <span className="min-w-0 flex-1">
@@ -191,7 +191,7 @@ function Message({ msg, user, streaming, onRetry, onOpenArtifact, onSettings }: 
 
       {msg.trimmed && !streaming && <p role="note" className="text-sm text-muted">Note: {msg.trimmed}</p>}
       {msg.stopped && !streaming && (
-        <p role="alert" className="text-sm text-red-500">The reply stopped before it was finished: {msg.stopped} {onRetry ? "Press Retry to try again, or pick another model." : ""}</p>
+        <p role="alert" className="text-sm text-danger">The reply stopped before it was finished: {msg.stopped} {onRetry ? "Press Retry to try again, or pick another model." : ""}</p>
       )}
       {streaming ? (
         msg.content && <Mark height={22} className="breathe" />

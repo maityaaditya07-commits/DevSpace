@@ -30,6 +30,7 @@
     "@fontsource/barlow": "^5.3.1",
     "@fontsource/newsreader": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
+    "@lucasmarkes/hairline": "^0.5.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.1",
     "katex": "^0.16.47",

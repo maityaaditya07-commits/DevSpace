@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Brand } from "./Logo";
+import LoginFigure from "./LoginFigure";
 import ThemeToggle from "./ThemeToggle";
 import { signInEmail, signInOAuth, signUpEmail, type OAuthProvider } from "@/lib/auth";
 import { oauthProviders, supabaseConfigured } from "@/lib/supabase";
@@ -30,7 +31,7 @@ const OAUTH: { id: OAuthProvider; label: string; Icon: () => React.JSX.Element }
 // Without real accounts (local use) both buttons work as before; with Supabase, only the providers turned on there.
 const oauth = supabaseConfigured() ? OAUTH.filter((o) => oauthProviders().includes(o.id)) : OAUTH;
 
-const field = "mt-1.5 h-11 w-full rounded-lg border border-line bg-bg px-3 outline-none focus:border-nv";
+const field = "mt-1.5 h-11 w-full rounded-[10px] border border-line bg-raised px-3 text-fg outline-none transition-colors focus:border-nv";
 
 export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
@@ -59,14 +60,14 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <main className="relative grid min-h-dvh place-items-center px-6 py-10">
-      <ThemeToggle className="absolute right-4 top-4" />
-      <div className="rise w-full max-w-sm">
-        <Link href="/" className="mb-10 flex justify-center" aria-label="Home">
-          <Brand size={28} />
+    <main className="relative grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <ThemeToggle className="absolute right-4 top-4 z-10" />
+      <div className="rise mx-auto flex w-full max-w-sm flex-col justify-center px-6 py-10 sm:px-0">
+        <Link href="/" className="mb-12 w-fit" aria-label="Home">
+          <Brand size={26} />
         </Link>
 
-        <h1 className="text-center text-3xl font-semibold tracking-tight">
+        <h1 className="text-4xl font-medium tracking-[-0.02em]">
           {signup ? "Create your account" : "Welcome back"}
         </h1>
 
@@ -77,7 +78,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
               type="button"
               disabled={busy}
               onClick={() => run(() => signInOAuth(id))}
-              className="flex h-11 w-full items-center justify-center gap-3 rounded-lg border border-line font-medium transition-colors hover:border-nv disabled:opacity-60"
+              className="flex h-11 w-full items-center justify-center gap-3 rounded-[10px] border border-line bg-surface font-medium shadow-edge transition-colors hover:bg-surface-2 disabled:opacity-60"
             >
               <Icon />
               {label}
@@ -113,26 +114,29 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
           </label>
           {signup && <p className="text-sm text-faint">Use at least 8 characters.</p>}
           {error && (
-            <p role="alert" className="text-sm text-red-400">
+            <p role="alert" className="text-sm text-danger">
               {error}
             </p>
           )}
           <button
             type="submit"
             disabled={busy}
-            className="h-11 w-full rounded-lg bg-nv font-medium text-black transition-colors hover:bg-nv-hover disabled:opacity-60"
+            className="h-11 w-full rounded-[10px] bg-nv font-medium text-on-nv transition-colors hover:bg-nv-hover disabled:opacity-60"
           >
             {signup ? "Create account" : "Log in"}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-muted">
+        <p className="mt-6 text-muted">
           {signup ? "Already have an account? " : "New here? "}
           <Link href={signup ? "/login" : "/signup"} className="text-nv-text underline underline-offset-4">
             {signup ? "Log in" : "Create an account"}
           </Link>
         </p>
-        <p className="mt-10 text-center text-xs text-faint">Unofficial fan project. Not affiliated with NVIDIA.</p>
+        <p className="mt-12 text-xs text-faint">Unofficial fan project. Not affiliated with NVIDIA.</p>
+      </div>
+      <div aria-hidden className="hidden items-center overflow-hidden border-l border-line bg-side lg:flex">
+        <div className="login-figure figure mx-auto w-full max-w-2xl p-10"><LoginFigure /></div>
       </div>
     </main>
   );

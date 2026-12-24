@@ -60,7 +60,7 @@ function Card({ p, projectName, onDecide }: { p: Proposal; projectName?: string;
         <p className="mb-2 break-words text-[15px] text-fg">{text}</p>
       )}
       {privacy.level !== "ok" && (
-        <p role="alert" className="mb-2 text-red-500">
+        <p role="alert" className="mb-2 text-danger">
           {privacy.level === "secret" ? `Contains ${privacy.reasons.join(" and ")}. It can't be saved.` : `Looks like ${privacy.reasons.join(" and ")}. Only save it if you are comfortable with models seeing it.`}
         </p>
       )}
@@ -74,11 +74,11 @@ function Card({ p, projectName, onDecide }: { p: Proposal; projectName?: string;
       <div className="flex flex-wrap gap-2">
         {p.conflictWith ? (
           <>
-            <button disabled={privacy.level === "secret"} onClick={() => act("replace")} className="rounded-lg bg-nv px-3 py-1 font-medium text-black transition-colors hover:bg-nv-hover disabled:opacity-40">Replace old</button>
-            <button disabled={privacy.level === "secret"} onClick={() => act("save")} className="rounded-lg border border-line px-3 py-1 transition-colors hover:border-nv disabled:opacity-40">Keep both</button>
+            <button disabled={privacy.level === "secret"} onClick={() => act("replace")} className="rounded-lg bg-nv px-3 py-1 font-medium text-on-nv transition-colors hover:bg-nv-hover disabled:opacity-40">Replace old</button>
+            <button disabled={privacy.level === "secret"} onClick={() => act("save")} className="rounded-lg border border-line px-3 py-1 transition-colors hover:border-faint disabled:opacity-40">Keep both</button>
           </>
         ) : (
-          <button disabled={privacy.level === "secret"} onClick={() => act("save")} className="rounded-lg bg-nv px-3 py-1 font-medium text-black transition-colors hover:bg-nv-hover disabled:opacity-40">Save</button>
+          <button disabled={privacy.level === "secret"} onClick={() => act("save")} className="rounded-lg bg-nv px-3 py-1 font-medium text-on-nv transition-colors hover:bg-nv-hover disabled:opacity-40">Save</button>
         )}
         <button onClick={() => setEditing((e) => !e)} className="rounded-lg border border-line px-3 py-1 transition-colors hover:border-faint">{editing ? "Done" : "Edit"}</button>
         <button onClick={() => act("dismiss")} className="rounded-lg px-3 py-1 text-faint transition-colors hover:text-fg">Dismiss</button>

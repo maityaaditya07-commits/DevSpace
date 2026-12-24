@@ -62,7 +62,7 @@ export default function ToolsSettings() {
               <span className="shrink-0 text-faint">{new Date(r.startedAt).toLocaleTimeString()}</span>
               <span className="w-14 shrink-0 text-muted">{r.mode}</span>
               <span className="w-32 shrink-0 truncate">{r.tool}</span>
-              <span className={`w-20 shrink-0 ${r.status === "ok" ? "text-nv-text" : "text-red-500"}`}>{r.status}</span>
+              <span className={`w-20 shrink-0 ${r.status === "ok" ? "text-nv-text" : "text-danger"}`}>{r.status}</span>
               <span className="w-14 shrink-0 text-faint">{r.durationMs} ms</span>
               <span className="min-w-0 flex-1 truncate text-muted" title={r.error ?? r.input}>{r.error ?? r.input}</span>
             </li>

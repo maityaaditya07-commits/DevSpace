@@ -26,7 +26,7 @@ import { ROLES } from "@/lib/engine/agents";
 import { useToolGrants } from "@/lib/tools/log";
 import type { RootInfo } from "@/local/protocol";
 import { type Attachment } from "@/lib/stream";
-import { delay, download, groupByDate } from "@/lib/ui";
+import { CHIP, delay, download, groupByDate, HOME_TITLE } from "@/lib/ui";
 
 const IDEAS = ["Plan a 4-week study schedule for my exams", "Write a project proposal for a campus app", "Turn my notes into a one-page summary"];
 
@@ -68,19 +68,19 @@ function TaskList({ engine, active }: { engine: Engine | null; active: string })
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string; running: boolean } | null>(null);
   return (
     <SidebarSlot>
-      <button onClick={() => { newTask(); closeMenu(); }} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-[15px] font-medium transition-colors hover:border-nv">
+      <button onClick={() => { newTask(); closeMenu(); }} className="flex h-9 items-center gap-2.5 rounded-lg border border-line bg-surface px-2.5 text-sm font-medium shadow-edge transition-colors hover:bg-surface-2">
         <Icon name="plus" className="size-[18px] text-nv-text" /> New task
       </button>
       <nav aria-label="Tasks" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
-        {!engine && <p className="px-2 text-sm text-faint">Loading tasks…</p>}
-        {engine && tasks.length === 0 && <p className="px-2 text-sm text-faint">No tasks yet.</p>}
+        {!engine && <p className="px-2.5 text-sm text-faint">Loading tasks…</p>}
+        {engine && tasks.length === 0 && <p className="px-2.5 text-sm text-faint">Your tasks will be listed here.</p>}
         {groupByDate(tasks).map((g) => (
-          <section key={g.label} className="mb-3">
-            <p className="mb-1 px-2 text-xs text-faint">{g.label}</p>
+          <section key={g.label} className="mb-5">
+            <p className="mb-1.5 px-2.5 text-xs text-faint">{g.label}</p>
             <ul className="space-y-0.5">
               {g.items.map((t) => (
                 <li key={t.id} className="group relative">
-                  <button onClick={() => { openTask(t.id); closeMenu(); }} aria-current={t.id === active} title={STATUS[t.status]} className={`flex w-full items-center gap-2 truncate rounded-lg py-2 pl-3 pr-9 text-left text-[15px] transition-colors hover:bg-surface ${t.id === active ? "bg-surface-2 text-fg" : "text-muted"}`}>
+                  <button onClick={() => { openTask(t.id); closeMenu(); }} aria-current={t.id === active} title={STATUS[t.status]} className={`flex w-full items-center gap-2 truncate h-9 rounded-lg pl-2.5 pr-9 text-left text-sm transition-colors hover:bg-surface ${t.id === active ? "bg-surface-2 text-fg" : "text-muted"}`}>
                     <StatusDot status={t.status} />
                     <span className="truncate">{t.title}</span>
                   </button>
@@ -112,15 +112,15 @@ function TaskList({ engine, active }: { engine: Engine | null; active: string })
 function StatusDot({ status }: { status: TaskStatus }) {
   if (status === "completed") return <span className="size-2 shrink-0 rounded-full bg-nv" />;
   if (WORKING.includes(status)) return <span className="breathe size-2 shrink-0 rounded-full bg-nv" />;
-  if (status === "failed" || status === "interrupted") return <span className="size-2 shrink-0 rounded-full bg-red-500" />;
+  if (status === "failed" || status === "interrupted") return <span className="size-2 shrink-0 rounded-full bg-danger" />;
   if (status === "waiting_approval" || status === "awaiting_plan_approval" || status === "awaiting_input") return <span className="size-2 shrink-0 rounded-full border-2 border-nv" />;
   return <span className="size-2 shrink-0 rounded-full border border-faint" />;
 }
 
 function StepIcon({ status }: { status: Step["status"] | "active" }) {
-  if (status === "done") return <span className="grid size-5 place-items-center rounded-full bg-nv text-black"><Icon name="check" className="size-3.5" /></span>;
+  if (status === "done") return <span className="grid size-5 place-items-center rounded-full bg-nv text-on-nv"><Icon name="check" className="size-3.5" /></span>;
   if (status === "running" || status === "active") return <span className="relative grid size-5 place-items-center"><span className="breathe absolute inset-0 rounded-full border-2 border-nv" /><span className="size-2 rounded-full bg-nv" /></span>;
-  if (status === "failed") return <span className="grid size-5 place-items-center rounded-full bg-red-500 text-bg"><Icon name="x" className="size-3.5" /></span>;
+  if (status === "failed") return <span className="grid size-5 place-items-center rounded-full bg-danger text-bg"><Icon name="x" className="size-3.5" /></span>;
   if (status === "waiting") return <span className="size-5 rounded-full border-2 border-nv" />;
   if (status === "cancelled" || status === "skipped") return <span className="grid size-5 place-items-center rounded-full border-2 border-line text-faint"><Icon name="x" className="size-3" /></span>;
   return <span className="size-5 rounded-full border-2 border-line" />;
@@ -252,7 +252,7 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
 
   const notice = (missing || saveError) && (
     <div className="space-y-2">
-      {saveError && <p role="alert" className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-red-500">{saveError}</p>}
+      {saveError && <p role="alert" className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-danger">{saveError}</p>}
       {missing && (
         <p className="flex items-center justify-between gap-3 rounded-xl bg-surface-2 px-3 py-2 text-sm text-muted">
           {missing}
@@ -298,7 +298,7 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
           {steps.map((s) => (
             <li key={s.id} className="rise-fast flex items-start gap-3 text-[15px]">
               <span className="mt-0.5"><StepIcon status={s.status} /></span>
-              <span className={s.status === "pending" ? "text-faint" : s.status === "done" ? "text-muted" : s.status === "failed" ? "text-red-500" : "text-fg"}>
+              <span className={s.status === "pending" ? "text-faint" : s.status === "done" ? "text-muted" : s.status === "failed" ? "text-danger" : "text-fg"}>
                 {s.description}
                 {s.retries > 0 && <span className="ml-1 text-xs text-faint">(retry {s.retries})</span>}
               </span>
@@ -312,11 +312,11 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
         <ul className="space-y-2">
           {task.deliverables.map((d) => (
             <li key={d.name}>
-              <button onClick={() => setView(d)} className="flex w-full items-center gap-3 rounded-xl border border-line px-3 py-2.5 text-left transition-colors hover:border-nv">
+              <button onClick={() => setView(d)} className="flex w-full items-center gap-3 rounded-xl border border-line px-3 py-2.5 text-left transition-colors hover:border-faint">
                 <Icon name="file" className="size-5 text-faint" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{d.name}</span>
-                  <span className={`block text-xs ${d.complete && !d.problems.length ? "text-faint" : "text-red-500"}`}>{deliverableLine(d)}</span>
+                  <span className={`block text-xs ${d.complete && !d.problems.length ? "text-faint" : "text-danger"}`}>{deliverableLine(d)}</span>
                 </span>
               </button>
             </li>
@@ -327,7 +327,7 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
         <h2 className="mb-3 font-medium">Activity</h2>
         <ol className="space-y-2 text-sm">
           {[...task.history].reverse().slice(0, 40).map((e, i) => (
-            <li key={i} className={`flex gap-2 ${e.type === "error" || e.type === "step_failed" ? "text-red-500" : "text-muted"}`}>
+            <li key={i} className={`flex gap-2 ${e.type === "error" || e.type === "step_failed" ? "text-danger" : "text-muted"}`}>
               <span className="shrink-0 text-faint">{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
               <span className="min-w-0 break-words">{e.text}</span>
             </li>
@@ -354,16 +354,11 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
           {!task ? (
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
               <div className="mx-auto mt-auto w-full max-w-3xl pb-8 pt-8">
-                <h1 className="rise flex flex-col items-center justify-center gap-3 text-center font-serif text-3xl sm:text-4xl lg:flex-row lg:gap-4 lg:text-5xl" style={delay(100)}>
-                  <Mark height={40} className="pop shrink-0" />
-                  <span className="blur-in" style={delay(250)}>What should we get done?</span>
+                <h1 className={`rise flex flex-col items-center justify-center gap-3 text-center sm:flex-row sm:gap-4 ${HOME_TITLE}`}>
+                  <Mark height={34} />
+                  <span>What should we get done?</span>
                 </h1>
-                <p className="rise mt-3 text-center text-muted" style={delay(300)}>Give a goal. Cowork plans it, works through the steps and hands back finished files.</p>
-                <div className="rise mt-6 flex flex-wrap justify-center gap-2" style={delay(400)}>
-                  {IDEAS.map((idea) => (
-                    <button key={idea} onClick={() => setDraft(idea)} className="rounded-full border border-line px-4 py-1.5 text-[15px] text-muted transition-colors hover:border-nv hover:text-fg">{idea}</button>
-                  ))}
-                </div>
+                <p className="rise mt-3 text-center text-muted">Give a goal. Cowork plans it, works through the steps and hands back finished files.</p>
               </div>
             </div>
           ) : (
@@ -374,7 +369,14 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
               </div>
             </div>
           )}
-          <div className={`mx-auto w-full max-w-3xl px-4 pb-4 ${task ? "" : "rise"}`} style={task ? undefined : delay(350)}>{composer}</div>
+          <div className={`mx-auto w-full max-w-3xl px-4 pb-4 ${task ? "" : "rise"}`} style={task ? undefined : delay(60)}>
+            {composer}
+            {!task && (
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {IDEAS.map((idea) => <button key={idea} onClick={() => setDraft(idea)} className={CHIP}>{idea}</button>)}
+              </div>
+            )}
+          </div>
           {/* Same element in both states: the space under the composer closes and it slides down, keeping focus. */}
           <div aria-hidden className="slide-space" style={{ flexGrow: !task ? "var(--slide-grow)" : 0 }} />
         </div>
@@ -384,7 +386,7 @@ function CoworkBody({ engine, initialId }: { engine: Engine; initialId: string |
 
       {rail && task && (
         <div className="fixed inset-0 z-30 lg:hidden">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setRail(false)} aria-hidden />
+          <div className="absolute inset-0 bg-scrim" onClick={() => setRail(false)} aria-hidden />
           <aside className="panel-in absolute inset-y-0 right-0 w-80 max-w-full overflow-y-auto border-l border-line bg-bg">
             <button onClick={() => setRail(false)} aria-label="Close" className="absolute right-3 top-3 grid size-8 place-items-center rounded-lg text-muted hover:bg-surface"><Icon name="x" className="size-4" /></button>
             {railBody}
@@ -445,7 +447,7 @@ function TaskView({ task, engine, port, live, canRun, onOpen, onSettings }: View
   };
   return (
     <>
-      {held && <p role="alert" className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-red-500">{held}</p>}
+      {held && <p role="alert" className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-danger">{held}</p>}
       {goal && <Message msg={{ role: "user", content: goal.content, attachments: goal.attachments }} user={user} />}
 
       {showPlan && (
@@ -458,7 +460,7 @@ function TaskView({ task, engine, port, live, canRun, onOpen, onSettings }: View
           {task.status === "awaiting_plan_approval" && (
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-nv/60 p-4">
               <p className="min-w-0 flex-1 text-[15px]">Plan ready. Approve it to start, or reply with changes.</p>
-              <button disabled={!canRun} onClick={() => runner.approvePlan(task.id, port)} className="rounded-lg bg-nv px-4 py-2 text-sm font-medium text-black transition-colors hover:bg-nv-hover disabled:opacity-40">Approve and run</button>
+              <button disabled={!canRun} onClick={() => runner.approvePlan(task.id, port)} className="rounded-lg bg-nv px-4 py-2 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover disabled:opacity-40">Approve and run</button>
             </div>
           )}
         </div>
@@ -469,8 +471,8 @@ function TaskView({ task, engine, port, live, canRun, onOpen, onSettings }: View
           <p className="text-[15px]"><span className="font-medium">Approval needed:</span> {a.preview}</p>
           <p className="text-sm text-muted">{RISK_LABEL[a.risk]}{a.note ? `. ${a.note}` : ""}</p>
           <div className="flex flex-wrap gap-2">
-            <button disabled={!canRun} onClick={() => void decide(a, true)} className="rounded-lg bg-nv px-3 py-1.5 text-sm font-medium text-black transition-colors hover:bg-nv-hover disabled:opacity-40">Allow once</button>
-            {a.risk === "write" && <button disabled={!canRun} onClick={() => runner.decideApproval(task.id, a.id, true, true, port)} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-nv disabled:opacity-40">Allow for this task</button>}
+            <button disabled={!canRun} onClick={() => void decide(a, true)} className="rounded-lg bg-nv px-3 py-1.5 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover disabled:opacity-40">Allow once</button>
+            {a.risk === "write" && <button disabled={!canRun} onClick={() => runner.decideApproval(task.id, a.id, true, true, port)} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-faint disabled:opacity-40">Allow for this task</button>}
             <button onClick={() => void decide(a, false)} className="rounded-lg px-3 py-1.5 text-sm text-faint transition-colors hover:text-fg">Deny</button>
           </div>
         </div>
@@ -488,8 +490,8 @@ function TaskView({ task, engine, port, live, canRun, onOpen, onSettings }: View
       {task.status === "verifying" && <p className="shimmer font-serif text-lg">Verifying deliverables…</p>}
       {task.error && ["failed", "interrupted", "paused"].includes(task.status) && (
         <div className="space-y-2">
-          <p role="alert" className="text-red-500">{task.error.message}</p>
-          {task.error.code === "connection" && <button onClick={onSettings} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-nv">Open Settings</button>}
+          <p role="alert" className="text-danger">{task.error.message}</p>
+          {task.error.code === "connection" && <button onClick={onSettings} className="rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-faint">Open Settings</button>}
         </div>
       )}
       {task.status === "interrupted" && <p className="text-sm text-muted">This task was interrupted when DevSpace closed or reloaded. Resume continues from the last completed step.</p>}
@@ -529,7 +531,7 @@ const StepCard = memo(function StepCard({ n, step, calls: allCalls, deliverables
           {calls.map((c) => (
             <details key={c.id} className="rounded-lg border border-line">
               <summary className="cursor-pointer px-3 py-1.5 font-mono text-[13px]">
-                <span className={c.status === "ok" ? "text-nv-text" : c.status === "running" ? "text-muted" : "text-red-500"}>{c.status}</span> {c.tool} {JSON.stringify(c.args)}
+                <span className={c.status === "ok" ? "text-nv-text" : c.status === "running" ? "text-muted" : "text-danger"}>{c.status}</span> {c.tool} {JSON.stringify(c.args)}
               </summary>
               {c.result && <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-line bg-code p-3 font-mono text-[13px] leading-5">{c.result.text}</pre>}
               {/* Screenshots from DevSpace's browser: shown to you (only a data URL the service returned, never a remote image). */}
@@ -541,9 +543,9 @@ const StepCard = memo(function StepCard({ n, step, calls: allCalls, deliverables
           ))}
           {writing?.prose && <p className="whitespace-pre-wrap text-muted">{writing.prose.replace(/<review\s+verdict=["'](pass|fail)["']\s*>/gi, (_m, v: string) => `Verdict: ${v.toLowerCase()} · `).replace(/<\/review>/gi, "").slice(-600)}</p>}
           {step.output && <Markdown text={step.output} />}
-          {step.error && step.status !== "done" && <p className="text-red-500">{step.error}</p>}
+          {step.error && step.status !== "done" && <p className="text-danger">{step.error}</p>}
           {files.map((d) => (
-            <button key={d.name} onClick={() => onOpen(d)} className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-nv">
+            <button key={d.name} onClick={() => onOpen(d)} className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-faint">
               <Icon name="file" className="size-5" /><span className="min-w-0 flex-1 truncate font-medium">{d.name}</span><span className="text-xs text-faint">{d.complete ? "Open" : "Writing…"}</span>
             </button>
           ))}
@@ -563,11 +565,11 @@ function LegacyTask({ task, onOpen }: { task: Task; onOpen: (d: Deliverable) => 
         const parsed = parseCowork(m.content);
         return (
           <div key={i} className="rise-fast space-y-3">
-            {m.failed ? <p role="alert" className="text-red-500">{m.content}</p> : parsed.prose && <Markdown text={parsed.prose} />}
+            {m.failed ? <p role="alert" className="text-danger">{m.content}</p> : parsed.prose && <Markdown text={parsed.prose} />}
             {!m.failed && parsed.deliverables.map((d) => {
               const stored = task.deliverables.find((x) => x.name === d.name);
               return (
-                <button key={d.name} onClick={() => stored && onOpen(stored)} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-nv">
+                <button key={d.name} onClick={() => stored && onOpen(stored)} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-faint">
                   <Icon name="file" className="size-5" /><span className="min-w-0 flex-1 truncate font-medium">{d.name}</span><span className="text-sm text-faint">{d.done ? "Open" : "Incomplete"}</span>
                 </button>
               );
@@ -595,14 +597,14 @@ function DeliverableModal({ d, task, onClose }: { d: Deliverable; task: Task; on
             {d.versions.map((x) => <option key={x.version} value={x.version}>v{x.version}</option>)}
           </select>
         )}
-        <button onClick={() => navigator.clipboard.writeText(content)} className="h-8 rounded-lg border border-line px-3 text-sm transition-colors hover:border-nv">Copy</button>
-        <button onClick={() => download(d.name, content)} className="h-8 rounded-lg bg-nv px-3 text-sm font-medium text-black transition-colors hover:bg-nv-hover">Export</button>
+        <button onClick={() => navigator.clipboard.writeText(content)} className="h-8 rounded-lg border border-line px-3 text-sm transition-colors hover:border-faint">Copy</button>
+        <button onClick={() => download(d.name, content)} className="h-8 rounded-lg bg-nv px-3 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover">Export</button>
         <button onClick={onClose} aria-label="Close" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface"><Icon name="x" className="size-4" /></button>
       </div>
       <div className="space-y-1 border-b border-line px-5 py-2 text-sm text-muted">
         <p>From task “{task.title}”{step ? `, step: ${step.description}` : ""}.</p>
-        {!d.complete && <p className="text-red-500">Incomplete: the file was cut off.</p>}
-        {d.problems.map((p) => <p key={p} className="text-red-500">{p}</p>)}
+        {!d.complete && <p className="text-danger">Incomplete: the file was cut off.</p>}
+        {d.problems.map((p) => <p key={p} className="text-danger">{p}</p>)}
         {d.sources.length > 0 && (
           <p>Sources: {d.sources.map((s, i) => <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="mr-2 underline hover:text-fg">[{i + 1}] {s.title}</a>)}</p>
         )}

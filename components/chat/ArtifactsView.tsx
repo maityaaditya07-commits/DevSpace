@@ -23,7 +23,7 @@ export default function ArtifactsView() {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-4xl px-6 py-8">
-        <h1 className="font-serif text-4xl">Artifacts</h1>
+        <h1 className="font-serif text-4xl tracking-[-0.015em]">Artifacts</h1>
         <p className="mt-2 text-muted">Apps, pages, diagrams and documents created in your chats.</p>
         {artifacts.length === 0 ? (
           <div className="rise mt-16 text-center text-muted">
@@ -34,7 +34,7 @@ export default function ArtifactsView() {
           <ul className="mt-8 grid gap-4 sm:grid-cols-2">
             {artifacts.map((a, i) => (
               <li key={a.id} className="group rise relative" style={{ "--d": `${i * 40}ms` } as React.CSSProperties}>
-                <button onClick={() => setSelected(a.id)} className="block w-full rounded-2xl border border-line bg-surface p-5 text-left transition-colors hover:border-nv">
+                <button onClick={() => setSelected(a.id)} className="block w-full rounded-2xl border border-line bg-raised p-5 text-left shadow-card transition-colors hover:border-faint">
                   <p className="truncate text-lg font-medium">{a.title}</p>
                   <p className="mt-1 text-sm capitalize text-muted">{a.type}</p>
                   <p className="mt-4 text-xs text-faint">{new Date(a.updated).toLocaleString()}</p>

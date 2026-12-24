@@ -29,7 +29,7 @@ const TABS: { id: SettingsTab; label: string; icon: IconName }[] = [
 ];
 
 const input = "h-10 w-full rounded-lg border border-line bg-bg px-3 text-[15px] outline-none transition-colors focus:border-nv";
-const button = "h-9 rounded-lg border border-line px-4 text-sm font-medium transition-colors hover:border-nv";
+const button = "h-9 rounded-lg border border-line px-4 text-sm font-medium transition-colors hover:border-faint";
 const Label = ({ children }: { children: React.ReactNode }) => <label className="block text-sm text-muted">{children}</label>;
 
 function Account({ onClose }: { onClose: () => void }) {
@@ -68,15 +68,15 @@ function Account({ onClose }: { onClose: () => void }) {
         <button className={button} onClick={() => { signOut(); onClose(); router.replace("/login"); }}>Sign in to another account</button>
         <button className={button} onClick={() => { signOut(); onClose(); router.replace("/"); }}>Log out</button>
       </div>
-      <div className="space-y-3 rounded-xl border border-red-500/40 p-4">
-        <p className="font-medium text-red-500">Delete account</p>
+      <div className="space-y-3 rounded-xl border border-danger/40 p-4">
+        <p className="font-medium text-danger">Delete account</p>
         <p className="text-sm text-muted">Removes your chats, projects, artifacts, memory and code sessions from this browser. Type <b>delete</b> to confirm.</p>
         <div className="flex gap-2">
           <input className={input} value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="delete" aria-label="Type delete to confirm" />
           <button
             disabled={confirm !== "delete"}
             onClick={() => { onClose(); deleteAccount(); router.replace("/"); }}
-            className="h-10 rounded-lg bg-red-600 px-4 text-sm font-medium text-white transition-opacity disabled:opacity-40"
+            className="h-10 rounded-lg bg-danger-fill px-4 text-sm font-medium text-on-danger transition-opacity disabled:opacity-40"
           >
             Delete
           </button>
@@ -103,8 +103,8 @@ function Appearance() {
         {(["dark", "light"] as const).map((t) => (
           <button key={t} onClick={() => setTheme(t)} aria-pressed={theme === t} className={`rounded-xl border p-3 text-left transition-colors ${theme === t ? "border-nv" : "border-line hover:border-faint"}`}>
             {swatch(t === "dark")}
-            <span className="font-medium">{t === "dark" ? "Dark theme" : "White theme"}</span>
-            <span className="block text-sm text-faint">{t === "dark" ? "Dark surfaces with accent highlights" : "Clean white with accent highlights"}</span>
+            <span className="font-medium">{t === "dark" ? "Dark theme" : "Light theme"}</span>
+            <span className="block text-sm text-faint">{t === "dark" ? "Easier on the eyes at night" : "Clearer in a bright room"}</span>
           </button>
         ))}
       </div>
@@ -112,7 +112,7 @@ function Appearance() {
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <p className="font-medium">Accent colour</p>
-            <p className="text-xs text-faint">Drives buttons, active indicators and keyword highlights</p>
+            <p className="text-xs text-faint">Used for buttons, selection and code keywords</p>
           </div>
           {accent !== DEFAULT_ACCENT && (
             <button onClick={() => setAccent(DEFAULT_ACCENT)} className="text-xs text-muted hover:text-fg">Reset to DevSpace green</button>
@@ -156,10 +156,10 @@ function MemoryRow({ m }: { m: Memory }) {
       <li className="space-y-2 px-4 py-3">
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} autoFocus aria-label="Memory text" className="w-full resize-y rounded-lg border border-line bg-bg px-3 py-2 text-[15px] outline-none focus:border-nv" />
         <div className="flex gap-2">
-          <button onClick={saveEdit} className="h-9 rounded-lg bg-nv px-4 text-sm font-medium text-black hover:bg-nv-hover">Save</button>
+          <button onClick={saveEdit} className="h-9 rounded-lg bg-nv px-4 text-sm font-medium text-on-nv hover:bg-nv-hover">Save</button>
           <button onClick={() => { setEditing(false); setText(m.text); setProblem(null); }} className={button}>Cancel</button>
         </div>
-        {problem && <p role="alert" className="text-sm text-red-500">{problem}</p>}
+        {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       </li>
     );
   }
@@ -167,7 +167,7 @@ function MemoryRow({ m }: { m: Memory }) {
   return (
     <li className="group flex items-center gap-3 px-4 py-3">
       <button onClick={() => setEditing(true)} title="Click to edit" className="min-w-0 flex-1 break-words text-left text-[15px]">{m.text}</button>
-      <button onClick={() => removeMemory(m.id)} aria-label="Delete memory" title="Delete" className="shrink-0 text-faint transition-colors hover:text-red-500">
+      <button onClick={() => removeMemory(m.id)} aria-label="Delete memory" title="Delete" className="shrink-0 text-faint transition-colors hover:text-danger">
         <Icon name="trash" className="size-[18px]" />
       </button>
     </li>
@@ -193,9 +193,9 @@ function MemorySettings() {
       </p>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
         <input className={input} value={text} onChange={(e) => { setText(e.target.value); setProblem(null); }} placeholder="Add something to remember" aria-label="New memory" />
-        <button disabled={!text.trim()} className="h-10 shrink-0 rounded-lg bg-nv px-4 text-sm font-medium text-black hover:bg-nv-hover disabled:opacity-40">Add</button>
+        <button disabled={!text.trim()} className="h-10 shrink-0 rounded-lg bg-nv px-4 text-sm font-medium text-on-nv hover:bg-nv-hover disabled:opacity-40">Add</button>
       </form>
-      {problem && <p role="alert" className="text-sm text-red-500">{problem}</p>}
+      {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       {shown.length === 0 ? (
         <p className="text-sm text-faint">Nothing saved yet.</p>
       ) : (
@@ -320,7 +320,7 @@ export default function SettingsModal({ initial, onClose }: { initial: SettingsT
               key={t.id}
               onClick={() => setTab(t.id)}
               aria-current={tab === t.id}
-              className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[15px] transition-colors ${tab === t.id ? "bg-surface-2 text-fg" : "text-muted hover:bg-surface hover:text-fg"}`}
+              className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm transition-colors ${tab === t.id ? "bg-surface-2 text-fg" : "text-muted hover:bg-surface hover:text-fg"}`}
             >
               <Icon name={t.icon} className="size-[18px]" /> {t.label}
             </button>

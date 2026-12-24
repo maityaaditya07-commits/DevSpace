@@ -68,7 +68,7 @@ export default function CodeComposer({ value, onChange, onSubmit, onStop, busy, 
   return (
     <div className="relative">
       {items.length > 0 && (
-        <ul role="listbox" aria-label={slash.length ? "Commands" : "Files"} className="popover absolute bottom-full left-0 z-30 mb-2 max-h-64 w-full overflow-y-auto rounded-2xl border border-line bg-bg p-1.5 shadow-2xl shadow-black/30">
+        <ul role="listbox" aria-label={slash.length ? "Commands" : "Files"} className="popover absolute bottom-full left-0 z-30 mb-2 max-h-64 w-full overflow-y-auto rounded-2xl border border-line raised p-1.5 shadow-pop">
           {items.map((item, i) => (
             <li key={item.key}>
               <button role="option" aria-selected={i === index} onMouseDown={(e) => { e.preventDefault(); pick(i); }} className={`flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-left transition-colors ${i === index ? "bg-surface-2" : "hover:bg-surface"}`}>
@@ -80,7 +80,7 @@ export default function CodeComposer({ value, onChange, onSubmit, onStop, busy, 
         </ul>
       )}
 
-      <div className="rounded-2xl border border-line bg-surface transition-colors focus-within:border-faint">
+      <div className="rounded-[20px] border border-line bg-raised shadow-card transition-colors focus-within:border-fg/25">
         <div className="flex items-start gap-2 px-4 pt-3.5">
           <span className="mt-0.5 font-mono text-nv-text" aria-hidden>›</span>
           <textarea
@@ -168,7 +168,7 @@ export default function CodeComposer({ value, onChange, onSubmit, onStop, busy, 
             {busy ? (
               <button onClick={onStop} aria-label="Stop" className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-2 transition-colors hover:bg-line"><span className="size-3 rounded-sm bg-fg" /></button>
             ) : (
-              <button onClick={onSubmit} disabled={!value.trim()} aria-label="Send" className="grid size-8 shrink-0 place-items-center rounded-lg bg-nv text-black transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
+              <button onClick={onSubmit} disabled={!value.trim()} aria-label="Send" className="d-shape grid size-8 shrink-0 place-items-center bg-nv text-on-nv transition-colors hover:bg-nv-hover disabled:bg-surface-2 disabled:text-faint">
                 <Icon name="arrowUp" className="size-[18px]" />
               </button>
             )}

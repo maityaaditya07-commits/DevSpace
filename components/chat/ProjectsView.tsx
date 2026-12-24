@@ -19,14 +19,14 @@ export default function ProjectsView() {
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-4xl px-6 py-8">
         <div className="flex items-center justify-between">
-          <h1 className="font-serif text-4xl">Projects</h1>
+          <h1 className="font-serif text-4xl tracking-[-0.015em]">Projects</h1>
           <button
             onClick={() => {
               const p: Project = { id: uid(), name: "Untitled project", instructions: "", files: [], updated: Date.now() };
               saveProject(p);
               setSelected(p.id);
             }}
-            className="flex h-10 items-center gap-2 rounded-lg bg-nv px-4 font-medium text-black transition-colors hover:bg-nv-hover"
+            className="flex h-10 items-center gap-2 rounded-lg bg-nv px-4 font-medium text-on-nv transition-colors hover:bg-nv-hover"
           >
             <Icon name="plus" className="size-[18px]" /> New project
           </button>
@@ -42,7 +42,7 @@ export default function ProjectsView() {
           <ul className="mt-8 grid gap-4 sm:grid-cols-2">
             {projects.map((p, i) => (
               <li key={p.id} className="rise" style={{ "--d": `${i * 50}ms` } as React.CSSProperties}>
-                <button onClick={() => setSelected(p.id)} className="block h-full w-full rounded-2xl border border-line bg-surface p-5 text-left transition-colors hover:border-nv">
+                <button onClick={() => setSelected(p.id)} className="block h-full w-full rounded-2xl border border-line bg-raised p-5 text-left shadow-card transition-colors hover:border-faint">
                   <p className="truncate text-lg font-medium">{p.name}</p>
                   <p className="mt-1 line-clamp-2 text-sm text-muted">{p.instructions || "No instructions yet."}</p>
                   <p className="mt-4 text-xs text-faint">{p.files.length} file{p.files.length === 1 ? "" : "s"} · Updated {new Date(p.updated).toLocaleDateString()}</p>
@@ -78,7 +78,7 @@ function ProjectPage({ project, onBack }: { project: Project; onBack: () => void
           <button onClick={onBack} className="mb-3 flex items-center gap-1 text-sm text-muted transition-colors hover:text-fg">
             <Icon name="chevronRight" className="size-4 rotate-180" /> All projects
           </button>
-          <input value={project.name} onChange={(e) => patch({ name: e.target.value })} aria-label="Project name" className="w-full bg-transparent font-serif text-4xl outline-none" />
+          <input value={project.name} onChange={(e) => patch({ name: e.target.value })} aria-label="Project name" className="w-full bg-transparent font-serif text-4xl tracking-[-0.015em] outline-none" />
         </div>
 
         <section className="space-y-2">
@@ -89,7 +89,7 @@ function ProjectPage({ project, onBack }: { project: Project; onBack: () => void
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="font-medium">Knowledge</h2>
-            <button onClick={() => picker.current?.click()} className="flex h-9 items-center gap-2 rounded-lg border border-line px-3 text-sm transition-colors hover:border-nv"><Icon name="plus" className="size-4" /> Add files</button>
+            <button onClick={() => picker.current?.click()} className="flex h-9 items-center gap-2 rounded-lg border border-line px-3 text-sm transition-colors hover:border-faint"><Icon name="plus" className="size-4" /> Add files</button>
             <input ref={picker} type="file" multiple hidden accept=".txt,.md,.json,.csv,.js,.ts,.tsx,.jsx,.py,.html,.css" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
           </div>
           {project.files.length === 0 && <p className="text-sm text-faint">Add text or code files the assistant should always know about.</p>}
@@ -108,7 +108,7 @@ function ProjectPage({ project, onBack }: { project: Project; onBack: () => void
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="font-medium">Chats</h2>
-            <button onClick={() => { newChat(project.id); router.push("/chat"); }} className="flex h-9 items-center gap-2 rounded-lg bg-nv px-3 text-sm font-medium text-black transition-colors hover:bg-nv-hover">
+            <button onClick={() => { newChat(project.id); router.push("/chat"); }} className="flex h-9 items-center gap-2 rounded-lg bg-nv px-3 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover">
               <Icon name="chat" className="size-4" /> Start a chat
             </button>
           </div>
@@ -116,7 +116,7 @@ function ProjectPage({ project, onBack }: { project: Project; onBack: () => void
           <ul className="space-y-2">
             {chats.map((c) => (
               <li key={c.id}>
-                <button onClick={() => { openChat(c.id); router.push("/chat"); }} className="w-full truncate rounded-xl border border-line px-4 py-2.5 text-left transition-colors hover:border-nv">{c.title}</button>
+                <button onClick={() => { openChat(c.id); router.push("/chat"); }} className="w-full truncate rounded-xl border border-line px-4 py-2.5 text-left transition-colors hover:border-faint">{c.title}</button>
               </li>
             ))}
           </ul>
@@ -126,11 +126,11 @@ function ProjectPage({ project, onBack }: { project: Project; onBack: () => void
           {confirm ? (
             <div className="flex items-center gap-3 text-sm">
               <span className="text-muted">Delete this project? Its chats stay in your history.</span>
-              <button onClick={() => { deleteProject(project.id); onBack(); }} className="rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white">Delete</button>
+              <button onClick={() => { deleteProject(project.id); onBack(); }} className="rounded-lg bg-danger-fill px-3 py-1.5 font-medium text-on-danger">Delete</button>
               <button onClick={() => setConfirm(false)} className="text-muted hover:text-fg">Cancel</button>
             </div>
           ) : (
-            <button onClick={() => setConfirm(true)} className="text-sm text-muted transition-colors hover:text-red-500">Delete project</button>
+            <button onClick={() => setConfirm(true)} className="text-sm text-muted transition-colors hover:text-danger">Delete project</button>
           )}
         </section>
       </div>

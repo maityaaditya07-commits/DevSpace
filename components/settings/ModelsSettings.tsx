@@ -88,7 +88,7 @@ export default function ModelsSettings() {
                       saveDetected(k, await detectCapabilities(m, conn));
                       setChecking(null);
                     }}
-                    className="rounded border border-line px-2 py-0.5 hover:border-nv disabled:opacity-40"
+                    className="rounded border border-line px-2 py-0.5 hover:border-faint disabled:opacity-40"
                   >
                     {checking === k ? "Checking…" : "Check with provider"}
                   </button>

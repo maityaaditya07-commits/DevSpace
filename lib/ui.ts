@@ -4,6 +4,11 @@ import { GREETING_STYLE } from "./config";
 /** Animation delay for the `.rise` / `.pop` classes. */
 export const delay = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;
 
+/** A suggestion under a message box. */
+export const CHIP = "h-9 rounded-[10px] border border-line px-3.5 text-sm text-muted transition-colors hover:bg-surface hover:text-fg";
+/** The headline of an empty Chat, Cowork or Code screen. */
+export const HOME_TITLE = "font-serif text-[2rem] leading-tight tracking-[-0.015em] sm:text-[2.75rem]";
+
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const firstName = (name: string) => capitalize(name.trim().split(/\s+/)[0] ?? "");
 

@@ -6,7 +6,7 @@ import { gitAdd, gitCommit, NO_GIT, status, type Git } from "@/lib/git";
 
 type Props = { git: Git; files: Files; onChange: (git: Git) => void };
 
-const colour = { new: "text-nv-text", modified: "text-fg", deleted: "text-red-500" };
+const colour = { new: "text-nv-text", modified: "text-fg", deleted: "text-danger" };
 
 type Changes = ReturnType<typeof status>["staged"];
 
@@ -14,7 +14,7 @@ function List({ title, items }: { title: string; items: Changes }) {
   if (items.length === 0) return null;
   return (
     <section>
-      <h3 className="mb-1.5 text-xs uppercase tracking-wide text-faint">{title}</h3>
+      <h3 className="mb-1.5 text-xs text-faint">{title}</h3>
       <ul className="space-y-1 font-mono text-sm">
         {items.map((c) => <li key={c.path} className="flex gap-3"><span className={`w-16 ${colour[c.status]}`}>{c.status}</span><span className="truncate">{c.path}</span></li>)}
       </ul>
@@ -33,7 +33,7 @@ export default function GitPanel({ git, files, onChange }: Props) {
         <div>
           <Icon name="branch" className="mx-auto size-9 text-faint" />
           <p className="mt-3 text-muted">This workspace is not a git repository yet.</p>
-          <button onClick={() => onChange({ ...NO_GIT, init: true })} className="mt-4 rounded-lg bg-nv px-4 py-2 text-sm font-medium text-black transition-colors hover:bg-nv-hover">Initialize repository</button>
+          <button onClick={() => onChange({ ...NO_GIT, init: true })} className="mt-4 rounded-lg bg-nv px-4 py-2 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover">Initialize repository</button>
         </div>
       </div>
     );
@@ -51,14 +51,14 @@ export default function GitPanel({ git, files, onChange }: Props) {
       <div className="space-y-2">
         <input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" aria-label="Commit message" className="h-10 w-full rounded-lg border border-line bg-bg px-3 text-[15px] outline-none focus:border-nv" />
         <div className="flex items-center gap-2">
-          <button onClick={() => onChange(gitAdd(git, files))} className="h-9 rounded-lg border border-line px-4 text-sm transition-colors hover:border-nv">Stage all</button>
+          <button onClick={() => onChange(gitAdd(git, files))} className="h-9 rounded-lg border border-line px-4 text-sm transition-colors hover:border-faint">Stage all</button>
           <button
             onClick={() => {
               const result = gitCommit(git, files, message.trim(), true);
               setNote(result.out);
               if (result.git !== git) { onChange(result.git); setMessage(""); }
             }}
-            className="h-9 rounded-lg bg-nv px-4 text-sm font-medium text-black transition-colors hover:bg-nv-hover"
+            className="h-9 rounded-lg bg-nv px-4 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover"
           >
             Commit all
           </button>
@@ -67,7 +67,7 @@ export default function GitPanel({ git, files, onChange }: Props) {
       </div>
 
       <section>
-        <h3 className="mb-2 text-xs uppercase tracking-wide text-faint">History</h3>
+        <h3 className="mb-2 text-xs text-faint">History</h3>
         {git.commits.length === 0 && <p className="text-sm text-faint">No commits yet.</p>}
         <ul className="space-y-2">
           {[...git.commits].reverse().map((c) => (

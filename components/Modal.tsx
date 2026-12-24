@@ -14,14 +14,14 @@ export default function Modal({ title, onClose, children, wide }: Props) {
   }, [onClose]);
 
   return (
-    <div className="fade-in fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fade-in fixed inset-0 z-50 grid place-items-center bg-scrim p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         ref={ref}
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`popover flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-2xl border border-line bg-bg shadow-2xl outline-none ${wide ? "max-w-3xl" : "max-w-md"}`}
+        className={`popover flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-2xl border border-line raised shadow-pop outline-none ${wide ? "max-w-3xl" : "max-w-md"}`}
       >
         {children}
       </div>

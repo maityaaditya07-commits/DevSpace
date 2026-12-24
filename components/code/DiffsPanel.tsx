@@ -23,7 +23,7 @@ function Item({ p, onDecide }: { p: Pending; onDecide: Props["onDecide"] }) {
       </header>
       <DiffView lines={lines} tall />
       <footer className="flex gap-2 border-t border-line px-3 py-2">
-        <button onClick={() => onDecide(p.index, [p.change], "accepted")} className="rounded-lg bg-nv px-3 py-1 text-sm font-medium text-black transition-colors hover:bg-nv-hover">Accept <kbd className="ml-1 text-xs opacity-60">y</kbd></button>
+        <button onClick={() => onDecide(p.index, [p.change], "accepted")} className="rounded-lg bg-nv px-3 py-1 text-sm font-medium text-on-nv transition-colors hover:bg-nv-hover">Accept <kbd className="ml-1 text-xs opacity-60">y</kbd></button>
         <button onClick={() => onDecide(p.index, [p.change], "rejected")} className="rounded-lg border border-line px-3 py-1 text-sm transition-colors hover:border-faint">Reject <kbd className="ml-1 text-xs opacity-60">n</kbd></button>
       </footer>
     </section>

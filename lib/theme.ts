@@ -12,7 +12,7 @@ export type AccentPreset = {
 };
 
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: "nvidia", label: "NVIDIA Green", color: "#76b900", hover: "#8ad400", lightText: "#3d6200" },
+  { id: "nvidia", label: "DevSpace green", color: "#76b900", hover: "#86cc0a", lightText: "#3d6200" },
   { id: "cyan", label: "Cyan", color: "#06b6d4", hover: "#22d3ee", lightText: "#0e7490" },
   { id: "blue", label: "Blue", color: "#3b82f6", hover: "#60a5fa", lightText: "#1d4ed8" },
   { id: "violet", label: "Violet", color: "#8b5cf6", hover: "#a78bfa", lightText: "#6d28d9" },
@@ -50,18 +50,15 @@ export function applyAccent(accent: string, theme: Theme) {
     s.removeProperty("--nv-hover");
     s.removeProperty("--nv-text");
     s.removeProperty("--syn-kw");
-    s.removeProperty("--glow");
     return;
   }
   const preset = ACCENT_PRESETS.find((p) => p.color === clean);
   const hover = preset ? preset.hover : adjustHex(clean, 1.18);
   const lightText = preset ? preset.lightText : adjustHex(clean, 0.58);
-  const rgb = hexToRgb(clean);
   s.setProperty("--nv", clean);
   s.setProperty("--nv-hover", hover);
   s.setProperty("--nv-text", theme === "light" ? lightText : clean);
   s.setProperty("--syn-kw", theme === "light" ? lightText : clean);
-  if (rgb) s.setProperty("--glow", `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${theme === "light" ? 0.2 : 0.16})`);
 }
 
 type ViewTransitionDoc = Document & { startViewTransition?: (update: () => void) => unknown };

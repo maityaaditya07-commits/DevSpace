@@ -76,9 +76,9 @@ export default function Popover({ trigger, children, className = "w-72", align =
       {trigger({ open, toggle })}
       {open && sheet && createPortal(
         <>
-          <div className="fade-in fixed inset-0 z-[60] bg-black/40" aria-hidden />
-          <div ref={panel} role="dialog" className="sheet-up fixed inset-x-0 bottom-0 z-[61] max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-bg p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl shadow-black/40">
-            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-line" aria-hidden />
+          <div className="fade-in fixed inset-0 z-[60] bg-scrim" aria-hidden />
+          <div ref={panel} role="dialog" className="sheet-up fixed inset-x-0 bottom-0 z-[61] max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t border-line raised p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-pop">
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-surface-2" aria-hidden />
             {children(() => setOpen(false))}
           </div>
         </>,
@@ -86,7 +86,7 @@ export default function Popover({ trigger, children, className = "w-72", align =
       )}
       {open && !sheet && (
         <div
-          className={`popover absolute z-40 overflow-y-auto rounded-2xl border border-line bg-bg p-1.5 shadow-2xl shadow-black/30 ${className} ${align === "right" ? "right-0" : "left-0"} ${up ? "bottom-full mb-2" : "top-full mt-2"}`}
+          className={`popover absolute z-40 overflow-y-auto rounded-2xl border border-line raised p-1.5 shadow-pop ${className} ${align === "right" ? "right-0" : "left-0"} ${up ? "bottom-full mb-2" : "top-full mt-2"}`}
           ref={panel}
           onAnimationEnd={settle}
           style={{ ...(maxH ? { maxHeight: maxH } : {}), ...(shift ? { translate: `${shift}px 0` } : {}) }}

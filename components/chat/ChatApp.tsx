@@ -23,7 +23,7 @@ import type { Model } from "@/lib/models";
 import { useRouter } from "@/lib/router";
 import { keysOf, redactSecrets } from "@/lib/secrets";
 import { toApi, type Attachment, type ChatMsg, type Source, type Usage } from "@/lib/stream";
-import { delay, greeting, uid } from "@/lib/ui";
+import { CHIP, delay, greeting, HOME_TITLE, uid } from "@/lib/ui";
 import ArtifactPanel from "./ArtifactPanel";
 import MemoryProposals, { type ProposalAction } from "./MemoryProposals";
 import Message from "./Message";
@@ -431,30 +431,16 @@ function ChatBody({ initial }: { initial?: Chat }) {
                 {incognito ? (
                   <div className="rise text-center">
                     <Icon name="ghost" className="mx-auto size-10 text-muted" />
-                    <h1 className="mt-4 font-serif text-4xl">Incognito chat</h1>
+                    <h1 className={`mt-4 ${HOME_TITLE}`}>Incognito chat</h1>
                     <p className="mx-auto mt-2 max-w-md text-muted">This chat won&apos;t be saved to your history or use your memory.</p>
                   </div>
                 ) : (
-                  <h1 className="rise flex flex-col items-center justify-center gap-3 text-center font-serif text-3xl sm:text-4xl lg:flex-row lg:gap-4 lg:text-5xl" style={delay(100)}>
-                    <Mark height={40} className="pop breathe shrink-0" />
-                    <span className="blur-in" style={delay(250)}>{greeting(user.name)}</span>
+                  <h1 className={`rise flex flex-col items-center justify-center gap-3 text-center sm:flex-row sm:gap-4 ${HOME_TITLE}`}>
+                    <Mark height={34} />
+                    <span>{greeting(user.name)}</span>
                   </h1>
                 )}
                 {project && <p className="mt-4 text-center text-sm text-muted">In project <b className="text-fg">{project.name}</b></p>}
-                <div className="rise mt-8 flex flex-wrap justify-center gap-2" style={delay(400)}>
-                  {STARTERS.map((s) => (
-                    <button
-                      key={s.label}
-                      onClick={() => {
-                        setDraft(s.prompt);
-                        setFocus((n) => n + 1);
-                      }}
-                      className="rounded-full border border-line px-4 py-1.5 text-[15px] text-muted transition-colors hover:border-nv hover:text-fg"
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
               </div>
             </div>
           ) : (
@@ -487,10 +473,17 @@ function ChatBody({ initial }: { initial?: Chat }) {
                 </div>
               </div>
           )}
-          <div className={`mx-auto w-full max-w-3xl px-4 pb-4 ${empty ? "rise" : ""}`} style={empty ? delay(300) : undefined}>
-            {chatSaveError && <p role="alert" className="mb-2 rounded-xl bg-surface-2 px-3 py-2 text-sm text-red-500">{chatSaveError}</p>}
+          <div className={`mx-auto w-full max-w-3xl px-4 pb-4 ${empty ? "rise" : ""}`} style={empty ? delay(60) : undefined}>
+            {chatSaveError && <p role="alert" className="mb-2 rounded-xl bg-surface-2 px-3 py-2 text-sm text-danger">{chatSaveError}</p>}
             {composer}
-            <p className="mt-2 text-center text-xs text-faint">{incognito ? "Incognito chat. Not saved, no memory. " : memoryOn ? "" : "Memory is off for this chat. "}Models can make mistakes. Check important information.</p>
+            {empty && !incognito && (
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {STARTERS.map((s) => (
+                  <button key={s.label} onClick={() => { setDraft(s.prompt); setFocus((n) => n + 1); }} className={CHIP}>{s.label}</button>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-center text-xs text-faint">{incognito ? "Incognito chat. Not saved, no memory. " : memoryOn ? "" : "Memory is off for this chat. "}Models can make mistakes. Check important information.</p>
           </div>
           {/* Same element in both states: the space under the composer closes and it slides down, keeping focus. */}
           <div aria-hidden className="slide-space" style={{ flexGrow: empty ? "var(--slide-grow)" : 0 }} />

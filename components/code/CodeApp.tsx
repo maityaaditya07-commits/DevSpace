@@ -29,7 +29,7 @@ import { logExecution, readToolGrants } from "@/lib/tools/log";
 import { computerImplementations } from "@/lib/tools/computer";
 import { keysOf, redactSecrets } from "@/lib/secrets";
 import { complete, streamChat, type ApiMsg } from "@/lib/stream";
-import { groupByDate, uid } from "@/lib/ui";
+import { CHIP, groupByDate, HOME_TITLE, uid } from "@/lib/ui";
 import {
   createWorkspace, deleteWorkspace, importFolder, openWorkspace, readWorkspace, TEMPLATES, updateWorkspace,
   useActiveWorkspaceId, useCodeOpen, useWorkspace, useWorkspaces, useWorkspaceSaveError, useWorkspacesReady, type Verdict, type Workspace,
@@ -82,21 +82,21 @@ function Sessions() {
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   return (
     <SidebarSlot>
-      <button onClick={() => { openWorkspace(null); closeMenu(); }} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2 text-[15px] font-medium transition-colors hover:border-nv">
+      <button onClick={() => { openWorkspace(null); closeMenu(); }} className="flex h-9 items-center gap-2.5 rounded-lg border border-line bg-surface px-2.5 text-sm font-medium shadow-edge transition-colors hover:bg-surface-2">
         <Icon name="plus" className="size-[18px] text-nv-text" /> New session
       </button>
-      <FolderButton onDone={() => closeMenu()} className="flex items-center gap-3 rounded-lg px-3 py-2 text-[15px] text-muted transition-colors hover:bg-surface hover:text-fg">
+      <FolderButton onDone={() => closeMenu()} className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-surface hover:text-fg">
         <Icon name="folder" className="size-[18px]" /> Open folder
       </FolderButton>
       <nav aria-label="Sessions" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
-        {list.length === 0 && <p className="px-2 text-sm text-faint">No sessions yet.</p>}
+        {list.length === 0 && <p className="px-2.5 text-sm text-faint">Your sessions will be listed here.</p>}
         {groupByDate(list).map((g) => (
-          <section key={g.label} className="mb-3">
-            <p className="mb-1 px-2 text-xs text-faint">{g.label}</p>
+          <section key={g.label} className="mb-5">
+            <p className="mb-1.5 px-2.5 text-xs text-faint">{g.label}</p>
             <ul className="space-y-0.5">
               {g.items.map((s) => (
                 <li key={s.id} className="group relative">
-                  <button onClick={() => { openWorkspace(s.id); closeMenu(); }} aria-current={s.id === active} className={`block w-full truncate rounded-lg py-2 pl-3 pr-9 text-left text-[15px] transition-colors hover:bg-surface ${s.id === active ? "bg-surface-2 text-fg" : "text-muted"}`}>{s.title}</button>
+                  <button onClick={() => { openWorkspace(s.id); closeMenu(); }} aria-current={s.id === active} className={`block w-full truncate h-9 rounded-lg pl-2.5 pr-9 text-left text-sm transition-colors hover:bg-surface ${s.id === active ? "bg-surface-2 text-fg" : "text-muted"}`}>{s.title}</button>
                   <button onClick={() => setPendingDelete({ id: s.id, title: s.title })} aria-label={`Delete session: ${s.title}`} className="absolute right-1 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded text-faint opacity-0 transition-opacity hover:text-fg focus-visible:opacity-100 group-hover:opacity-100">
                     <Icon name="trash" className="size-4" />
                   </button>
@@ -708,7 +708,7 @@ function CodeBody() {
 
   const composer = (
     <>
-      {saveError && <p role="alert" className="mb-2 rounded-xl bg-surface-2 px-3 py-2 text-sm text-red-500">{saveError}</p>}
+      {saveError && <p role="alert" className="mb-2 rounded-xl bg-surface-2 px-3 py-2 text-sm text-danger">{saveError}</p>}
       {client && rootInfo?.sandboxOf && ws && (
         <SandboxBar client={client} root={rootInfo} onNote={setNote} onDiscarded={() => {
           const original = readUser<{ id: string }[]>("ws-index", []).map((m) => readWorkspace(m.id)).find((w) => w?.local?.rootId === rootInfo.sandboxOf);
@@ -719,7 +719,7 @@ function CodeBody() {
       {sandboxAsk && (
         <div role="alertdialog" className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-sm">
           <span className="min-w-0 flex-1">Make a sandbox: a disposable copy of this folder (without ignored folders like node_modules and .git) where the agent can work freely. It opens as a new session; you apply or discard the result.</span>
-          <button autoFocus onClick={() => void openSandbox()} className="rounded-lg bg-nv px-2.5 py-1 text-xs font-medium text-black">Create sandbox</button>
+          <button autoFocus onClick={() => void openSandbox()} className="rounded-lg bg-nv px-2.5 py-1 text-xs font-medium text-on-nv">Create sandbox</button>
           <button onClick={() => setSandboxAsk(false)} className="rounded-lg px-2.5 py-1 text-xs text-muted hover:text-fg">Cancel</button>
         </div>
       )}
@@ -768,12 +768,12 @@ function CodeBody() {
           )}
           <Transcript msgs={msgs} liveLast={live !== null} decisions={ws?.decisions ?? {}} files={files} planReady={planReady} onDecide={decide} onRewind={rewind} onCompare={compare} onApprovePlan={approvePlan} onCommand={(local || client) && !busy ? approveCommand : undefined} />
           {!busy && !pending.length && canContinue(baseMsgs) && (
-            <button onClick={() => void runTurn(null)} disabled={!!missing} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-nv disabled:opacity-40">
+            <button onClick={() => void runTurn(null)} disabled={!!missing} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm transition-colors hover:border-faint disabled:opacity-40">
               <Icon name="rewind" className="size-4 -scale-x-100" /> Continue
             </button>
           )}
           {error && (
-            <p role="alert" className="text-red-500">
+            <p role="alert" className="text-danger">
               Error: {error}{" "}
               {/Settings/.test(error) && <button onClick={() => openSettings("connections")} className="underline">Open Settings</button>}
             </p>
@@ -802,13 +802,12 @@ function CodeBody() {
     </div>
   );
 
-  const chip = "rounded-full border border-line px-4 py-1.5 text-[15px] text-muted transition-colors hover:border-nv hover:text-fg";
   const starters = (
     <>
       {TEMPLATES.filter((t) => t.id !== "blank").map((t) => (
-        <button key={t.id} onClick={() => startTemplate(t.id)} className={chip}>{t.name}</button>
+        <button key={t.id} onClick={() => startTemplate(t.id)} className={CHIP}>{t.name}</button>
       ))}
-      <FolderButton onDone={setNote} className={chip}>Open a folder</FolderButton>
+      <FolderButton onDone={setNote} className={CHIP}>Open a folder</FolderButton>
     </>
   );
   // Classic: the greeting with the composer under it, centered; it slides to the bottom after the first prompt.
@@ -823,16 +822,16 @@ function CodeBody() {
   const hero = (
     <div className="mx-auto w-full max-w-3xl pb-8 pt-8">
       <div className="text-center">
-        <Mark height={48} className="pop mx-auto block" />
-        <h1 className="rise mt-6 font-serif text-4xl sm:text-5xl">What should we build first?</h1>
-        <p className="rise mt-3 text-muted" style={{ "--d": "100ms" } as React.CSSProperties}>Ask about this codebase or start writing code. Type / for commands and @ to mention a file.</p>
+        <Mark height={34} className="rise mx-auto block" />
+        <h1 className={`rise mt-5 ${HOME_TITLE}`}>What should we build first?</h1>
+        <p className="rise mt-3 text-muted">Ask about this codebase or start writing code. Type / for commands and @ to mention a file.</p>
       </div>
       {note && <p role="status" className="mt-3 text-center text-sm text-muted">{note}</p>}
       {paths.length > 0 && <p className="mt-3 text-center text-sm text-muted">{paths.length} file{paths.length === 1 ? "" : "s"} loaded in this session.</p>}
-      <div className="rise mt-5 flex flex-wrap justify-center gap-2" style={{ "--d": "300ms" } as React.CSSProperties}>{starters}</div>
+      <div className="rise mt-6 flex flex-wrap justify-center gap-2" style={{ "--d": "60ms" } as React.CSSProperties}>{starters}</div>
       {recentProjects.length > 0 && (
-        <div className="rise mt-6 text-center" style={{ "--d": "400ms" } as React.CSSProperties}>
-          <p className="text-xs uppercase tracking-wide text-faint">Recent</p>
+        <div className="rise mt-6 text-center" style={{ "--d": "60ms" } as React.CSSProperties}>
+          <p className="text-xs text-faint">Recent folders</p>
           <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
             {recentProjects.slice(0, 5).map((r) => (
               <button key={r.path} onClick={() => void reopenRecent(r)} title={r.path} className="text-sm text-muted transition-colors hover:text-nv-text">{r.name}</button>
@@ -955,7 +954,7 @@ function ComparePanel({ comparison, prompt, onClose, onRewind, onOpen }: { compa
         <ul className="mt-2 space-y-0.5 font-mono text-[13px]">
           {rows.map((r) => (
             <li key={r.path} className="flex items-center gap-2">
-              <span className={`w-16 shrink-0 text-xs ${r.status === "added" ? "text-nv-text" : r.status === "removed" ? "text-red-500" : "text-muted"}`}>{r.status}</span>
+              <span className={`w-16 shrink-0 text-xs ${r.status === "added" ? "text-nv-text" : r.status === "removed" ? "text-danger" : "text-muted"}`}>{r.status}</span>
               <button onClick={() => onOpen(r.path)} className="min-w-0 flex-1 truncate text-left hover:underline">{r.path}</button>
               {r.status === "modified" && r.added + r.removed > 0 && <span className="shrink-0 text-xs text-faint">+{r.added} −{r.removed}</span>}
               {r.by && <span className={`shrink-0 text-xs ${r.by === "you" ? "text-fg" : "text-faint"}`}>{r.by === "you" ? "you (kept on rewind)" : "agent"}</span>}
@@ -982,7 +981,7 @@ function HistoryPanel({ entries, onClose }: { entries: { at: number; kind: strin
           {[...entries].reverse().map((e, i) => (
             <li key={i} className="flex gap-2">
               <span className="shrink-0 text-faint">{new Date(e.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
-              <span className={`w-20 shrink-0 ${e.kind === "interrupted" ? "text-red-500" : e.kind === "agent" ? "text-nv-text" : "text-muted"}`}>{KIND_LABEL[e.kind] ?? e.kind}</span>
+              <span className={`w-20 shrink-0 ${e.kind === "interrupted" ? "text-danger" : e.kind === "agent" ? "text-nv-text" : "text-muted"}`}>{KIND_LABEL[e.kind] ?? e.kind}</span>
               <span className="min-w-0 flex-1 break-words">{e.text}</span>
             </li>
           ))}
