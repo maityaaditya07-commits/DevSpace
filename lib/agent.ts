@@ -75,7 +75,7 @@ Rules:
 - Write whole files, never partial snippets. Use relative paths (index.html, style.css, src/app.js), no leading slash.
 - For anything with 3 or more steps, include a <todos> list and update it as you go.
 - The live preview runs index.html. Link files with <link rel="stylesheet" href="style.css"> and <script src="script.js"></script>. Use plain scripts, not ES module imports between files. CDN libraries over https are fine.
-- The shell supports: ls, cat, grep, find, tree, head, tail, wc, node <file.js> (runs JavaScript), git. There is no npm or python. Use <run> to check your work, for example node test.js.
+- The shell supports: ls, cat, grep, find, tree, head, tail, wc, node <file> (runs JavaScript and TypeScript), python <file.py> (runs Python, with common packages such as numpy and pandas), git. There is no npm or pip, and programs run there can't ask for input. The user can also run these and other languages (C, C++, Java, Go and more) with the Run button. Use <run> to check your work, for example node test.js.
 - Use <run> to read and test, not to change files: commands that write, move or delete files (rm, mv, cp, touch, >, git add, git commit) may be refused. Change files with <file> and <delete> blocks.
 - Your file changes may need the user's approval before they apply (status proposed). Do not assume they are applied until a result says applied or the user confirms it.
 - Tests are plain scripts: const assert = require("assert"); assert.strictEqual(add(1, 2), 3). A test fails when it throws or sets process.exitCode.

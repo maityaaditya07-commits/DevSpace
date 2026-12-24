@@ -9,13 +9,18 @@ export type SymbolCrumb = { name: string; kind: "class" | "function" | "method";
 const KIND: Record<string, SymbolCrumb["kind"]> = {
   ClassDeclaration: "class", ClassDefinition: "class", ClassExpression: "class",
   FunctionDeclaration: "function", FunctionDefinition: "function", ArrowFunction: "function", FunctionExpression: "function",
-  MethodDeclaration: "method",
+  MethodDeclaration: "method", ConstructorDeclaration: "method", // Java
+  ClassSpecifier: "class", StructSpecifier: "class", // C, C++
+  FunctionDecl: "function", MethodDecl: "method", // Go
+  FunctionItem: "function", StructItem: "class", ImplItem: "class", TraitItem: "class", EnumItem: "class", // Rust
 };
-const NAME = /^(VariableDefinition|PropertyDefinition|VariableName|TypeDefinition|PropertyName)$/;
+const NAME = /^(VariableDefinition|PropertyDefinition|VariableName|TypeDefinition|PropertyName|Definition|DefName|BoundIdentifier|TypeIdentifier|FieldName|Identifier|name|Name)$/;
+const HOLDS = /^(FunctionDeclarator|PointerDeclarator|ReferenceDeclarator|ScopedIdentifier)$/; // C and C++ keep the name one level down
 
 function nameOf(state: EditorState, node: SyntaxNode): string | null {
   for (let c = node.firstChild; c; c = c.nextSibling) {
-    if (NAME.test(c.name)) return state.doc.sliceString(c.from, c.to);
+    if (HOLDS.test(c.name)) return nameOf(state, c);
+    if (NAME.test(c.name) && !(/^(FunctionDefinition|FunctionItem|MethodDecl)$/.test(node.name) && c.name === "TypeIdentifier")) return state.doc.sliceString(c.from, c.to);
     if (c.name === "Body" || c.name === "ClassBody" || c.name === "Block" || c.name === "ParamList") break;
   }
   // const handler = () => {} / const f = function () {}: the name is on the declaration around it.

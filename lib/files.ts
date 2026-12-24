@@ -43,11 +43,16 @@ export function useProject() {
 export const SHIM =
   '<script>try{localStorage.getItem("k")}catch(e){var m=function(){var d={};return{getItem:function(k){return k in d?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}};Object.defineProperty(window,"localStorage",{value:m()});Object.defineProperty(window,"sessionStorage",{value:m()})}</script>';
 
-/** Inlines local CSS and JS into index.html so it can run from a single srcdoc. Null when there is no index.html. */
-export function buildPreview(files: Files): string | null {
-  const html = files["index.html"];
+/** Inlines local CSS and JS into a page so it can run from a single srcdoc. Null when the page is not there. */
+export function buildPreview(files: Files, page = "index.html"): string | null {
+  const html = files[page];
   if (html === undefined) return null;
-  const local = (ref: string) => files[ref.replace(/^\.?\/+/, "")];
+  const dir = page.includes("/") ? page.slice(0, page.lastIndexOf("/")) : "";
+  const local = (ref: string) => {
+    const out: string[] = ref.startsWith("/") ? [] : dir.split("/").filter(Boolean);
+    for (const part of ref.split(/[?#]/)[0].split("/")) { if (part === "..") out.pop(); else if (part && part !== ".") out.push(part); }
+    return files[out.join("/")];
+  };
 
   return html
     .replace(/<link\b[^>]*>/gi, (tag) => {

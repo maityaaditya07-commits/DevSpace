@@ -17,6 +17,13 @@ const BUILTIN: Snippet[] = [
   { id: "py-def", prefix: "def", label: "def function", body: "def ${name}(${params}):\n\t${pass}", lang: "python" },
   { id: "py-cls", prefix: "cls", label: "class", body: "class ${Name}:\n\tdef __init__(self${}):\n\t\t${pass}", lang: "python" },
   { id: "rs-fn", prefix: "fn", label: "fn", body: "fn ${name}(${params}) {\n\t${}\n}", lang: "rust" },
+  { id: "py-main", prefix: "main", label: "program start", body: "def main():\n\t${pass}\n\n\nif __name__ == \"__main__\":\n\tmain()", lang: "python" },
+  { id: "c-main", prefix: "main", label: "a whole program", body: "#include <stdio.h>\n\nint main(void) {\n\tprintf(\"${Hello}\\n\");\n\treturn 0;\n}", lang: "c" },
+  { id: "cpp-main", prefix: "main", label: "a whole program", body: "#include <iostream>\nusing namespace std;\n\nint main() {\n\tcout << \"${Hello}\" << endl;\n\treturn 0;\n}", lang: "cpp" },
+  { id: "java-main", prefix: "main", label: "a whole program", body: "public class ${Main} {\n\tpublic static void main(String[] args) {\n\t\tSystem.out.println(\"${Hello}\");\n\t}\n}", lang: "java" },
+  { id: "java-sout", prefix: "sout", label: "System.out.println", body: "System.out.println(${});", lang: "java" },
+  { id: "go-main", prefix: "main", label: "a whole program", body: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"${Hello}\")\n}", lang: "go" },
+  { id: "rs-main", prefix: "main", label: "a whole program", body: "fn main() {\n\tprintln!(\"${Hello}\");\n}", lang: "rust" },
   { id: "go-fn", prefix: "func", label: "func", body: "func ${name}(${params}) {\n\t${}\n}", lang: "go" },
 ];
 

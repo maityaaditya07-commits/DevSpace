@@ -2,6 +2,7 @@
 // prints. One server per folder. Previews only ever point at this computer (loopback addresses).
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { RootConfig } from "./config.ts";
 import { FsError } from "./paths.ts";
 import type { Terminals } from "./terminal.ts";
@@ -12,7 +13,7 @@ export type Project = {
   framework: string | null;
   scripts: { name: string; command: string }[]; // runnable scripts, best first
   suggested: string | null; // the command DevSpace would run
-  staticSite: boolean; // plain HTML without a package.json script: served with python3 -m http.server
+  staticSite: boolean; // plain HTML without a package.json script: served by static.ts
 };
 export type DevState = {
   state: "idle" | "starting" | "running" | "exited" | "failed";
@@ -80,7 +81,9 @@ export async function detectProject(root: string): Promise<Project> {
 
 const rank = (name: string) => (SCRIPT_ORDER.includes(name) ? SCRIPT_ORDER.indexOf(name) : 100);
 export const runScript = (pm: PackageManager, script: string) => (pm === "npm" ? `npm run ${script}` : `${pm} run ${script}`);
-export const STATIC = "python3 -m http.server 0 --bind 127.0.0.1";
+export const STATIC = "Go Live"; // shown as the way to start; the command is below
+const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+export const staticCommand = () => `${quote(process.execPath)} --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ${quote(fileURLToPath(new URL("./static.ts", import.meta.url)))} .`;
 
 export class DevServers {
   private terminals: Terminals;
@@ -104,11 +107,11 @@ export class DevServers {
     if (cur && (cur.state === "starting" || cur.state === "running")) throw new FsError("running", "The dev server is already running. Stop it first.", 409);
     const project = await detectProject(root.path);
     let command: string | null;
-    if (script === "static") command = STATIC;
+    if (script === "static") command = staticCommand();
     else if (script) {
       if (!project.scripts.some((s) => s.name === script) || !project.packageManager) throw new FsError("bad_request", `There is no "${script}" script in package.json.`);
       command = runScript(project.packageManager, script);
-    } else command = project.suggested;
+    } else command = project.suggested === STATIC ? staticCommand() : project.suggested;
     if (!command) throw new FsError("no_server", "No way to start this project was found: add a dev or start script to package.json (or an index.html for a static site).", 409);
 
     cur?.off?.();
@@ -128,7 +131,7 @@ export class DevServers {
         }
       }
     });
-    const { done } = this.terminals.run(session, command, { actor: "user", interactive: true, extraEnv: { PYTHONUNBUFFERED: "1", BROWSER: "none", FORCE_COLOR: "0" } });
+    const { done } = this.terminals.run(session, command, { actor: "user", interactive: true, extraEnv: { PYTHONUNBUFFERED: "1", NODE_NO_WARNINGS: "1", BROWSER: "none", FORCE_COLOR: "0" } });
     void done.then((r) => {
       if (this.states.get(root.id) !== state) return;
       state.code = r.proc.code;

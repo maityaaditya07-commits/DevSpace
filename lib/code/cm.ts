@@ -13,7 +13,7 @@ import { linter, lintGutter, lintKeymap, type Diagnostic } from "@codemirror/lin
 import { Annotation, Compartment, EditorState, Facet, Prec, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
 import { debugExtensions } from "./breakpoints";
 import { lineMarks, type LineMark } from "./changes";
-import { Decoration, gutter, GutterMarker, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, highlightWhitespace, keymap, lineNumbers, rectangularSelection, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { Decoration, gutter, GutterMarker, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, highlightWhitespace, keymap, lineNumbers, rectangularSelection, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import type { StateAdapter } from "./editors";
 import { serviceErrors, serviceExtensions, type ServiceRef } from "./service";
@@ -22,7 +22,7 @@ import { selectAllMatches, selectNextMatch } from "./multi";
 import { bracketColors, indentGuides, stickyScroll } from "./scenery";
 import { emmetCompletions, webCompletions, webDiagnostics, webHoverBox } from "./web-editor";
 import { webLanguage } from "./weblang";
-import { cLang, cppLang, goLang, javaLang, rustLang } from "./langs";
+import { lateLanguage } from "./languages";
 import { snippetSource } from "./snippets";
 import { detectIndent, detectLanguage, findMatches, type FindQuery, type LanguageId } from "./text";
 
@@ -65,6 +65,8 @@ const theme = EditorView.theme({
   ".cm-bracket-0, .cm-bracket-0 *": { color: "var(--syn-str)" },
   ".cm-bracket-1, .cm-bracket-1 *": { color: "var(--syn-type)" },
   ".cm-bracket-2, .cm-bracket-2 *": { color: "var(--syn-fn)" },
+  ".cm-agent-line": { backgroundColor: "color-mix(in srgb, var(--nv) 9%, transparent)" },
+  ".cm-agent-caret": { display: "inline-block", width: "2px", height: "1.15em", marginLeft: "1px", verticalAlign: "text-bottom", backgroundColor: "var(--nv)" },
   ".cm-looked-at": { backgroundColor: "color-mix(in srgb, var(--nv) 18%, transparent)" },
   ".cm-guides": { backgroundImage: "repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--guide-step))", backgroundSize: "var(--guide-width) 100%", backgroundPosition: "6px 0", backgroundRepeat: "no-repeat" },
   ".cm-sticky": { position: "absolute", top: "0", left: "0", right: "0", zIndex: "5", backgroundColor: "var(--bg)", borderBottom: "1px solid var(--line)", boxShadow: "0 4px 8px -6px rgba(0,0,0,0.5)", fontFamily: "var(--ed-font, var(--font-mono))", lineHeight: "var(--ed-line-height, 1.6)", overflow: "hidden" },
@@ -86,7 +88,7 @@ const highlight = HighlightStyle.define([
   { tag: [t.attributeName, t.propertyName], color: "var(--syn-attr)" },
 ]);
 
-function languageSupport(lang: LanguageId): Extension[] {
+function languageSupport(path: string, lang: LanguageId): Extension[] {
   switch (lang) {
     case "javascript": return [javascript()];
     case "jsx": return [javascript({ jsx: true })];
@@ -99,12 +101,7 @@ function languageSupport(lang: LanguageId): Extension[] {
     case "json": return [json()];
     case "markdown": return [markdown()];
     case "python": return [python()];
-    case "c": return [cLang];
-    case "cpp": return [cppLang];
-    case "java": return [javaLang];
-    case "rust": return [rustLang];
-    case "go": return [goLang];
-    default: return [];
+    default: return [lateLanguage(path, lang)];
   }
 }
 
@@ -236,8 +233,39 @@ export function readOnlyState(path: string, content: string, line: number): Edit
   const at = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
   return EditorState.create({
     doc,
-    extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), syntaxHighlighting(highlight), languageSupport(detectLanguage(path, content.slice(0, 200).split("\n")[0])), theme, EditorView.decorations.of(Decoration.set(Decoration.line({ class: "cm-looked-at" }).range(at)))],
+    extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), syntaxHighlighting(highlight), languageSupport(path, detectLanguage(path, content.slice(0, 200).split("\n")[0])), theme, EditorView.decorations.of(Decoration.set(Decoration.line({ class: "cm-looked-at" }).range(at)))],
   });
+}
+
+/** What the agent has written so far in a file shown while it works: that part is tinted, with a mark where it writes. */
+export const setWritten = StateEffect.define<{ from: number; to: number; caret: boolean }>();
+class Caret extends WidgetType {
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-agent-caret";
+    return el;
+  }
+}
+const writtenLine = Decoration.line({ class: "cm-agent-line" });
+const caretMark = Decoration.widget({ widget: new Caret(), side: 1 });
+const writtenField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(set, tr) {
+    for (const e of tr.effects) {
+      if (!e.is(setWritten)) continue;
+      const { doc } = tr.state;
+      const [from, to] = [Math.min(e.value.from, doc.length), Math.min(e.value.to, doc.length)];
+      const marks: Range<Decoration>[] = [];
+      if (to > from) for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) marks.push(writtenLine.range(doc.line(n).from));
+      if (e.value.caret) marks.push(caretMark.range(to));
+      return Decoration.set(marks, true);
+    }
+    return set.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+export function liveState(path: string, content: string): EditorState {
+  return EditorState.create({ doc: content, extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), bracketColors, indentGuides, syntaxHighlighting(highlight), languageSupport(path, detectLanguage(path)), theme, writtenField, EditorView.contentAttributes.of({ "aria-label": `The agent is writing ${path}` })] });
 }
 
 export type ViewOptions = { wordWrap: boolean; whitespace: boolean; lineNumbers: boolean; tabSize: "auto" | 2 | 4 | 8; stickyScroll: boolean; bracketColors: boolean; indentGuides: boolean };
@@ -323,7 +351,7 @@ export function editorAdapter(sink: Sink, assist?: AssistHooks, service?: Servic
         keymap.of([{ key: "Mod-d", run: selectNextMatch, preventDefault: true }, { key: "Mod-Shift-l", run: selectAllMatches, preventDefault: true }, ...closeBracketsKeymap, ...completionKeymap, ...lintKeymap, ...foldKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         theme,
         findField,
-        languageSupport(lang),
+        languageSupport(path, lang),
         EditorView.contentAttributes.of({ "aria-label": `Edit ${path}` }),
         filePath.of(path),
         EditorView.updateListener.of((u) => sink.update(u)),

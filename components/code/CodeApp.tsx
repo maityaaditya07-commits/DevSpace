@@ -160,8 +160,10 @@ function CodeBody() {
   const ws = useWorkspace(activeId);
   const saveError = useWorkspaceSaveError();
   const modeRaw = useUserString("code:mode");
-  const mode = (PERMISSION_MODES.some((m) => m.id === modeRaw) ? modeRaw : "ask") as PermissionMode;
   const ide = useUserString("code:ide") === "1";
+  // In the IDE the agent writes into a browser session directly unless you choose otherwise: you watch it write, and Rewind
+  // undoes a request. Real folders follow the permission profile kept by the local service.
+  const mode = (PERMISSION_MODES.some((m) => m.id === modeRaw) ? modeRaw : ide && !ws?.local ? "auto" : "ask") as PermissionMode;
   const wide = useWide(); // the IDE layout needs room; small screens keep the conversation view
 
   const [live, setLive] = useState<string | null>(null);
@@ -540,9 +542,9 @@ function CodeBody() {
   }, [activeId, client]);
 
   const approvePlan = useCallback(() => {
-    setUserString("code:mode", "ask");
-    void runTurnRef.current("The plan is approved. Implement it now.", "ask");
-  }, []);
+    setUserString("code:mode", null); // back to the usual way of working
+    void runTurnRef.current("The plan is approved. Implement it now.", ide ? "auto" : "ask");
+  }, [ide]);
 
   const rewind = useCallback(async (index: number) => {
     if (!activeId || busy) return;
@@ -931,7 +933,11 @@ function CodeBody() {
             <GitPanel git={ws.git} files={files} onCompare={onCompare} onOpen={onOpen} onChange={(git, next) => updateWorkspace(ws.id, (w) => (next ? userEdited({ ...w, git, files: next }, compareFiles(w.files, next).map((f) => f.path), Date.now(), "discarded changes in") : { ...w, git }))} />
           </div>
         )}
-        preview={local ? null : <Preview files={files} />}
+        preview={local ? null : (now, page) => <Preview files={now} page={page} />}
+        live={running === ws.id ? live : null}
+        pending={pending}
+        onDecide={(x, verdict) => decide(x.index, [x.change], verdict)}
+        onDirect={local ? (chipMode === "ask" ? () => chooseMode("balanced") : null) : mode === "ask" ? () => setMode("auto") : null}
         commands={agentCommands}
         request={request}
         onActiveFile={setOpenFile}

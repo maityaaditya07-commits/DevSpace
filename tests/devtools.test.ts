@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { before, describe, test } from "node:test";
 import { newRoot, type AgentConfig, type RootConfig } from "../local/config.ts";
-import { detectProject, DevServers, findUrl, isLoopback } from "../local/dev.ts";
+import { STATIC, staticCommand, detectProject, DevServers, findUrl, isLoopback } from "../local/dev.ts";
 import { EnvStore } from "../local/env.ts";
 import { createHandler } from "../local/http.ts";
 import { Terminals } from "../local/terminal.ts";
@@ -59,7 +59,8 @@ describe("dev server detection", () => {
     const site = project({ "index.html": "<h1>hi</h1>" });
     const s = await detectProject(site.path);
     assert.equal(s.staticSite, true);
-    assert.match(s.suggested ?? "", /http\.server 0 --bind 127\.0\.0\.1/);
+    assert.equal(s.suggested, STATIC);
+    assert.match(staticCommand(), /static\.ts' \.$/);
     const none = project({ "notes.md": "x" });
     assert.equal((await detectProject(none.path)).suggested, null);
   });

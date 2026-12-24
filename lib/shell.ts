@@ -5,16 +5,17 @@ import { compare, formatLog, formatStatus, gitAdd, gitCommit, head, NO_GIT, type
 export type ShellState = { files: Files; git: Git; cwd: string };
 export type ShellResult = ShellState & { out: string; ok: boolean; clear?: boolean; open?: string };
 
-const UNAVAILABLE = ["npm", "npx", "yarn", "pnpm", "bun", "pip", "pip3", "python", "python3", "curl", "wget", "sudo", "apt", "brew"];
+const UNAVAILABLE = ["npm", "npx", "yarn", "pnpm", "bun", "pip", "pip3", "curl", "wget", "sudo", "apt", "brew"];
 
 export const HELP = `Browser shell. Commands:
   ls cat head tail wc grep sort uniq find tree pwd cd echo touch rm mv cp mkdir
-  node <file.js>      run JavaScript in a sandbox (console output shown here)
+  node <file>         run JavaScript or TypeScript (what it prints is shown here)
+  python <file.py>    run Python
   git init|status|add|commit|diff|log|branch
   open <file>         open a file (HTML opens the preview)
   clear               clear the screen
 Use | to pass output on, > and >> to write it to a file, and && || ; to chain commands.
-npm, python and other programs need a real folder: Sessions › Open Folder.`;
+npm and other programs need a real folder: Sessions › Open Folder.`;
 
 const resolve = (cwd: string, path: string) => {
   const parts = (path.startsWith("/") ? [] : cwd.split("/").filter(Boolean)).concat(path.split("/"));
@@ -315,15 +316,18 @@ async function exec(argv: string[], st: ShellState, input?: string): Promise<Ste
       const path = at(rest[0] ?? "");
       return files[path] === undefined ? missing(rest[0] ?? "") : { out: `opening ${path}`, open: path };
     }
-    case "node": {
+    case "node": case "python": case "python3": {
       const path = at(rest[0] ?? "");
       if (files[path] === undefined) return missing(rest[0] ?? "");
-      const run = await runJsResult(files[path]);
-      return { out: run.output || "(no output)", ok: !run.failed };
+      const python = cmd !== "node";
+      if (python ? !/\.pyw?$/i.test(path) : !/\.(m|c)?(j|t)sx?$/i.test(path)) return { out: `${cmd}: ${rest[0]} is not a ${python ? "Python" : "JavaScript or TypeScript"} file`, ok: false };
+      const { runToEnd } = await import("./code/run-browser");
+      const run = await runToEnd(path, files, python ? 60_000 : 10_000); // the first Python run also downloads Python
+      return { out: run.output || "(no output)", ok: run.ok };
     }
     case "git": return git(rest, args, st);
     default:
-      if (UNAVAILABLE.includes(cmd)) return { out: `${cmd}: this session lives in the browser, where only JavaScript runs (node <file.js>). To use ${cmd}, open a real folder: Sessions › Open Folder.`, ok: false };
+      if (UNAVAILABLE.includes(cmd)) return { out: `${cmd}: this session lives in the browser, where only JavaScript (node) and Python run. To use ${cmd}, open a real folder: Sessions › Open Folder.`, ok: false };
       return { out: `${cmd}: command not found (try help)`, ok: false };
   }
 }
@@ -358,7 +362,7 @@ function git(rest: string[], args: string[], st: ShellState): Step {
 }
 
 // Allow-list of commands that never change files or git state. Keep it in step with exec() when adding commands.
-const READ_ONLY = new Set(["ls", "cat", "head", "tail", "wc", "grep", "sort", "uniq", "find", "tree", "pwd", "cd", "echo", "help", "date", "whoami", "clear", "open", "node", ...UNAVAILABLE]);
+const READ_ONLY = new Set(["ls", "cat", "head", "tail", "wc", "grep", "sort", "uniq", "find", "tree", "pwd", "cd", "echo", "help", "date", "whoami", "clear", "open", "node", "python", "python3", ...UNAVAILABLE]);
 const READ_ONLY_GIT = new Set(["status", "log", "diff", "branch"]);
 
 /** True when every command in the line only reads the workspace (no writes, deletes, redirects or git changes). */

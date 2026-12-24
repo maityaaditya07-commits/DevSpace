@@ -4,8 +4,15 @@ export type Piece = { text: string; link?: TermLink };
 
 const LINK = /(https?:\/\/[^\s"'<>()[\]]*[^\s"'<>()[\].,:;!?])|((?:file:\/\/)?(?:\.{0,2}\/)?(?:[\w@.+-]+\/)*[\w@+-][\w@.+-]*\.[A-Za-z]\w{0,9}):(\d+)(?::\d+)?/g;
 
+const PYTHON = /File "((?!<)[^"]+)", line (\d+)/; // how Python names a place
+
 /** Splits one line of output; joining the pieces gives the same text back. `root` is the open folder's full path. */
 export function links(text: string, root: string): Piece[] {
+  const py = PYTHON.exec(text);
+  if (py) {
+    const path = py[1].startsWith(`${root}/`) ? py[1].slice(root.length + 1) : py[1];
+    if (!path.startsWith("/")) return [{ text: text.slice(0, py.index) }, { text: py[0], link: { path, line: Number(py[2]) } }, { text: text.slice(py.index + py[0].length) }].filter((p) => p.text);
+  }
   const out: Piece[] = [];
   let last = 0;
   for (const m of text.matchAll(LINK)) {

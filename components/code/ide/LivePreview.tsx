@@ -55,10 +55,15 @@ const btn = "grid size-7 place-items-center rounded text-muted hover:bg-surface 
  * The project's real dev server in a frame. It runs on its own address (another origin than DevSpace), so it can't
  * read DevSpace's data; an address equal to DevSpace's own is never framed.
  */
-export default function LivePreview({ client, root, dev, onShowTerminal }: { client: LocalClient; root: string; dev: Dev; onShowTerminal: () => void }) {
+export default function LivePreview({ client, root, dev, page, onShowTerminal }: { client: LocalClient; root: string; dev: Dev; page: { path: string; seq: number } | null; onShowTerminal: () => void }) {
   const s = dev.state;
   const [path, setPath] = useState("/");
   const [reload, setReload] = useState(0);
+  const [asked, setAsked] = useState(0);
+  if (page && page.seq !== asked) { // Go Live on another page
+    setAsked(page.seq);
+    setPath(page.path);
+  }
   const [probe, setProbe] = useState<{ ok: boolean; error?: string; status?: number } | null>(null);
   const url = s?.url && LOOPBACK.test(s.url) ? s.url : null;
   const sameOrigin = url && typeof window !== "undefined" ? new URL(url).origin === window.location.origin : false;
@@ -120,7 +125,7 @@ export default function LivePreview({ client, root, dev, onShowTerminal }: { cli
           {dev.project?.suggested ? (
             <>
               <p className="text-muted">{dev.project.framework ? `${dev.project.framework} project. ` : ""}Start the dev server to preview it.</p>
-              <button onClick={() => void dev.start()} className="mt-3 rounded bg-nv px-3 py-1.5 font-medium text-on-nv">Run {dev.project.suggested}</button>
+              <button onClick={() => void dev.start()} className="mt-3 rounded bg-nv px-3 py-1.5 font-medium text-on-nv">{dev.project.staticSite ? "Go Live" : `Run ${dev.project.suggested}`}</button>
               {dev.project.scripts.length > 1 && (
                 <p className="mt-3 flex flex-wrap justify-center gap-1.5 text-xs">
                   {dev.project.scripts.slice(0, 8).map((x) => <button key={x.name} onClick={() => void dev.start(x.name)} title={x.command} className="rounded border border-line px-2 py-0.5 text-muted hover:border-nv hover:text-fg">{x.name}</button>)}

@@ -22,7 +22,7 @@ import { createAssist, suggestNow } from "@/lib/code/ghost";
 import type { ApiMsg } from "@/lib/stream";
 import { Conflict, Editors, localBackend, memoryBackend } from "@/lib/code/editors";
 import { canFormat, formatText, readConfig } from "@/lib/code/format";
-import { detectEol, detectLanguage, formatBuiltIn, inScope, LANGUAGE_LABEL, tidyForSave } from "@/lib/code/text";
+import { detectEol, detectLanguage, formatBuiltIn, inScope, tidyForSave } from "@/lib/code/text";
 import { themeStyle, useIdeThemes } from "@/lib/code/themes";
 import { localTree, memoryTree, withoutHidden } from "@/lib/code/tree";
 import { groupTask, NO_PROJECT_SETTINGS, readSettings, readTasks, readWorkspaceFile, taskCommand, writeWorkspaceFile, NEW_TASKS, type ProjectSettings } from "@/lib/code/vscode-files";
@@ -50,6 +50,12 @@ import { activateInGroup, closeGroup, closeInGroup, focus, focusedPath, moveTab,
 import type { Workspace } from "@/lib/workspace";
 import OpenFolder from "../OpenFolder";
 import EditorPane, { FindWidget, revealLine, type Cursor, type FindRequest } from "./EditorPane";
+import type { Pending } from "../DiffsPanel";
+import LiveWriter from "./LiveWriter";
+import OutputPanel from "./OutputPanel";
+import { useRunner } from "./useRunner";
+import { languageName } from "@/lib/code/languages";
+import { needsPage, pageFor, runCommand, runnerFor } from "@/lib/code/run";
 import DiffPane, { type Compare } from "./DiffPane";
 import FileTree from "./FileTree";
 import Palette, { type Command } from "./Palette";
@@ -70,7 +76,7 @@ import { joinChunk } from "@/lib/restart";
 import { loadSession, saveSession } from "@/lib/code/session";
 
 type View = "explorer" | "search" | "scm" | "tasks" | "sessions";
-type PanelTab = "problems" | "terminal" | "changes" | "activity";
+type PanelTab = "problems" | "output" | "terminal" | "changes" | "activity";
 type Layout = { view: View | null; side: number; agent: boolean; agentW: number; panel: boolean; panelTab: PanelTab; panelH: number; autoSave: boolean; preview: boolean; previewW: number; aiInline: boolean; aiAutocorrect: boolean; zen: boolean; minimap?: boolean };
 const SETTINGS_FILE = ".vscode/settings.json";
 const TASKS_FILE = ".vscode/tasks.json";
@@ -103,7 +109,11 @@ export type IdeProps = {
   browserTerminal: React.ReactNode;
   git: ((api: { onCompare: (c: Compare) => void; onOpen: (path: string) => void }) => React.ReactNode) | null; // browser sessions; real folders use Git itself
   gitBase: ((path: string) => string | null) | null; // browser sessions: the staged or committed text
-  preview: React.ReactNode | null;
+  preview: ((files: Record<string, string>, page: string) => React.ReactNode) | null; // browser sessions: a page with the text as it is in the editor
+  live: string | null; // the agent's reply while it comes in
+  pending: Pending[];
+  onDecide: (p: Pending, verdict: "accepted" | "rejected") => void;
+  onDirect: (() => void) | null;
   commands: Command[];
   request: { path: string; line?: number; seq: number } | null; // open this file (from the agent's chat, /open, the terminal)
   onActiveFile: (path: string | null) => void;
@@ -499,7 +509,7 @@ export default function Ide(p: IdeProps) {
         return (e as Error).message;
       }
     }
-    if (next === undefined) return `No formatter for ${LANGUAGE_LABEL[language]}.`;
+    if (next === undefined) return `No formatter for ${languageName(path, language)}.`;
     if (editors.state(path)?.doc.eq(s.doc) && next !== text) editors.setText(path, next); // skipped when you typed meanwhile
     return null;
   }, [editors, backend]);
@@ -830,6 +840,8 @@ export default function Ide(p: IdeProps) {
     { id: "fontBigger", category: "View", label: "Increase Editor Font Size", run: () => setEditorSettings({ fontSize: settings.fontSize + 1 }) },
     { id: "fontSmaller", category: "View", label: "Decrease Editor Font Size", run: () => setEditorSettings({ fontSize: settings.fontSize - 1 }) },
     { id: "wordWrap", category: "View", label: "Toggle Word Wrap", run: () => setEditorSettings({ wordWrap: !settings.wordWrap }) },
+    { id: "run", category: "Run", label: "Run This File", run: () => void runRef.current.run() },
+    { id: "goLive", category: "Run", label: "Go Live (show the web page)", run: () => void runRef.current.live() },
     { id: "save", category: "File", label: "Save", keys: `${MOD}S`, run: () => void save() },
     { id: "saveAll", category: "File", label: "Save All", keys: `${MOD}${mac ? "⌥" : "Alt+"}S`, run: () => void saveAll() },
     { id: "close", category: "View", label: "Close Editor", keys: mac ? "⌃W" : "Alt+W", run: () => active && closeTab(active) },
@@ -978,6 +990,8 @@ export default function Ide(p: IdeProps) {
       : [{ label: "Add Breakpoint", run: () => changePoint(path, line, {}) }, { label: "Add Condition or Message...", run: edit }];
   };
   const editorMenu = (): MenuItem[] => [
+    { label: "Run This File", keys: keyOf("run"), run: () => runCmd("run") },
+    "separator",
     { label: "Go to Definition", keys: keyOf("lspDefinition"), run: () => runCmd("lspDefinition") },
     { label: "Peek Definition", keys: keyOf("peekDefinition"), run: () => runCmd("peekDefinition") },
     ...(local ? [{ label: "Go to Type Definition", run: () => runCmd("typeDefinition") }, { label: "Go to Implementations", keys: keyOf("implementation"), run: () => runCmd("implementation") }, { label: "Find All References", keys: keyOf("lspReferences"), run: () => runCmd("lspReferences") }, { label: "Rename Symbol", keys: keyOf("lspRename"), run: () => runCmd("lspRename") }] : []),
@@ -1124,6 +1138,120 @@ export default function Ide(p: IdeProps) {
     ...(dbg.on ? { F10: () => void dbg.step("stepOver"), F11: () => void dbg.step("stepInto"), "Shift+F11": () => void dbg.step("stepOut") } : {}),
   };
 
+  // ---------------------------------------------------------------- run and go live
+
+  const readForSearch = useCallback(async (path: string): Promise<string | null> => {
+    const openState = editors.state(path);
+    if (openState) return openState.doc.toString();
+    try {
+      const f = await backend.read(path);
+      return f.binary ? null : f.content;
+    } catch {
+      return null;
+    }
+  }, [editors, backend]);
+
+  const runner = useRunner();
+  /** Browser sessions: every file as the editor has it, saved or not. */
+  const filesNow = useCallback(() => {
+    const out = { ...p.ws.files };
+    for (const t of editors.snapshot().tabs) {
+      const text = t.binary || t.deleted ? null : editors.text(t.path);
+      if (text !== null) out[t.path] = text;
+    }
+    return out;
+  }, [p.ws.files, editors]);
+  const [nowFiles, setNowFiles] = useState(p.ws.files);
+  useEffect(() => {
+    if (local || !layout.preview) return;
+    const t = setTimeout(() => setNowFiles((old) => { const next = filesNow(); return JSON.stringify(next) === JSON.stringify(old) ? old : next; }), 300); // the page follows your typing
+    return () => { clearTimeout(t); };
+  }, [local, layout.preview, filesNow, snap]);
+  const [livePage, setLivePage] = useState<{ path: string; seq: number } | null>(null);
+  const openPage = (path: string) => setLivePage((old) => ({ path, seq: (old?.seq ?? 0) + 1 }));
+  const serving = dev.state?.state === "running" || dev.state?.state === "starting";
+  const isLive = local ? serving : layout.preview && !!livePage;
+  const showPage = async (page: string) => {
+    openPage(local ? `/${page.split("/").map(encodeURIComponent).join("/")}` : page);
+    setLayout({ preview: true });
+    if (local && !serving) await dev.start("static");
+  };
+  /** Shows a page. A project with a dev server of its own (Vite, Next.js...) is shown through that. */
+  const show = async (page: string | null) => {
+    await saveAll();
+    const own = local && dev.project?.suggested && !dev.project.staticSite && (dev.project.framework || !page);
+    if (own) {
+      openPage("/");
+      setLayout({ preview: true });
+      if (!serving) await dev.start();
+    } else if (page) await showPage(page);
+    else notify("Go Live shows a web page. Add an index.html file first (type ! in it and press Enter for a start).");
+  };
+  /** The page to show: the open one, the one that uses the open file, or index.html. */
+  const findPage = async (): Promise<string | null> => {
+    if (active && /\.html?$/i.test(active) && !splitKey(active)) return active;
+    if (!local) return pageFor(active ?? "", filesNow());
+    const { paths } = await local.client.files(local.root, "", 5000);
+    return pageFor(active ?? "", Object.fromEntries(paths.map((x) => [x.path, ""])));
+  };
+  const goLive = async () => {
+    try {
+      if (isLive) {
+        setLivePage(null);
+        setLayout({ preview: false });
+        if (local) await dev.stop();
+        return;
+      }
+      await show(await findPage());
+    } catch (e) { notify((e as Error).message); }
+  };
+  const canRun = !!active && !!activeTab && !activeTab.binary && !!runnerFor(active);
+  const tools = useRef(new Set<string>()); // programs found on this computer
+  const runFile = async (path = active ?? undefined) => {
+    const how = path ? runnerFor(path) : null;
+    if (!path || !how) return notify("This kind of file can't be run. Open a file with code, such as .py or .js.");
+    const text = editors.text(path) ?? (await readForSearch(path)) ?? "";
+    if (how.where === "page") return show(path);
+    if (how.name === "JavaScript" && needsPage(text)) {
+      const page = await findPage();
+      if (page) return show(page);
+    }
+    const output = (files: Record<string, string>, note?: string) => {
+      if (!how.where) return notify(`${how.name} needs a real folder with ${how.tool} installed (Sessions › Open Folder).`);
+      setLayout({ panel: true, panelTab: "output" });
+      runner.start(path, files, note);
+    };
+    const place = placeOf(path);
+    if (!place || !local) return output(filesNow());
+    try {
+      if (dirty.has(path) && (await saveFile(path)) !== "saved") return notify("Save the file first.");
+      if (!tools.current.has(how.tool)) {
+        const found = await place.client.exec(place.at.root, `command -v ${how.tool}`, { timeoutMs: 10_000 });
+        if (found.proc.status !== "done") {
+          if (!how.where) return notify(`${how.tool} isn't installed on this computer, and ${how.name} can't run any other way.`);
+          // Its neighbours, so imports work.
+          const dir = place.at.path.includes("/") ? place.at.path.slice(0, place.at.path.lastIndexOf("/")) : "";
+          const near = (await place.client.list(place.at.root, dir)).filter((x) => x.kind === "file" && x.size < 200_000 && !x.name.startsWith(".") && (runnerFor(x.name)?.name === how.name || /\.(h|hpp|txt|csv|json)$/i.test(x.name))).slice(0, 40);
+          const texts = await Promise.all(near.map((x) => place.client.read(place.at.root, x.path).then((f) => [x.path, f.content ?? ""] as const, () => [x.path, ""] as const)));
+          return output({ ...Object.fromEntries(texts), [path]: text }, `${how.tool} isn't installed on this computer, so this runs ${how.where === "browser" ? "in the browser" : "on a free service"}.`);
+        }
+        tools.current.add(how.tool);
+      }
+      const base = splitKey(path) ? extras.find((f) => f.rootId === place.at.root)?.path : folder?.path;
+      runInTerminal(runCommand(`${base}/${place.at.path}`)!);
+    } catch (e) { notify((e as Error).message); }
+  };
+  /** The agent wrote these files: they open as tabs, the last one in front. Deleted or refused ones are left out. */
+  const openWritten = useCallback((paths: string[]) => {
+    void (async () => {
+      for (const path of paths.slice(0, -1)) if (!editors.tab(path) && (await backend.read(path).then(() => true, () => false))) await editors.open(path, undefined, true);
+      const last = paths.at(-1);
+      if (last) openRef.current(last);
+    })();
+  }, [editors, backend]);
+  const runRef = useRef({ run: runFile, live: goLive });
+  useEffect(() => { runRef.current = { run: runFile, live: goLive }; });
+
   // ---------------------------------------------------------------- marks beside changed lines
 
   const [bases, setBases] = useState<Record<string, string | null>>({}); // real folders: staged or committed text, per open file
@@ -1154,6 +1282,10 @@ export default function Ide(p: IdeProps) {
   const keysRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keysRef.current = (e: KeyboardEvent) => {
+      if (!local && e.key === "F5" && !e.metaKey && !e.altKey) { // no debugger in a browser session: F5 runs
+        e.preventDefault();
+        return void runFile();
+      }
       const debugKey = local && !e.metaKey && !e.ctrlKey && !e.altKey ? debugKeys[`${e.shiftKey ? "Shift+" : ""}${e.key}`] : undefined;
       if (debugKey) {
         e.preventDefault();
@@ -1187,17 +1319,6 @@ export default function Ide(p: IdeProps) {
     const t = setInterval(() => void editors.recheck(), 5000);
     return () => clearInterval(t);
   }, [local, editors]);
-
-  const readForSearch = useCallback(async (path: string): Promise<string | null> => {
-    const openState = editors.state(path);
-    if (openState) return openState.doc.toString();
-    try {
-      const f = await backend.read(path);
-      return f.binary ? null : f.content;
-    } catch {
-      return null;
-    }
-  }, [editors, backend]);
 
   const replaceAll = useCallback(async (changes: ReplaceChange[]) => {
     let saved = 0;
@@ -1377,8 +1498,9 @@ export default function Ide(p: IdeProps) {
 
         {/* Editor group and panel */}
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex h-9 shrink-0 items-stretch border-b border-line bg-side">
           <div
-            className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-line bg-side"
+            className="flex min-w-0 flex-1 items-stretch overflow-x-auto"
             role="tablist"
             aria-label="Open editors"
             onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-devspace-tab")) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }}
@@ -1414,19 +1536,16 @@ export default function Ide(p: IdeProps) {
                 </button>
               </div>
             ))}
-            <div className="flex-1" />
-            {local && (
-              <button
-                onClick={() => { if (dev.state?.state === "running" || dev.state?.state === "starting") void dev.stop(); else { void dev.start(); setLayout({ preview: true }); } }}
-                disabled={!dev.project?.suggested && dev.state?.state !== "running"}
-                title={dev.state?.state === "running" || dev.state?.state === "starting" ? "Stop the dev server" : dev.project?.suggested ? `Run: ${dev.project.suggested}` : "No start command found in this project"}
-                aria-label="Run or stop the dev server"
-                className="grid w-9 shrink-0 place-items-center text-muted hover:text-fg disabled:opacity-40"
-              >
-                {dev.state?.state === "running" || dev.state?.state === "starting" ? <span className="size-2.5 rounded-sm bg-red-500" /> : <Icon name="arrowUp" className="size-4 rotate-90 text-nv-text" />}
-              </button>
+          </div>
+          <div role="toolbar" aria-label="Run" className="flex shrink-0 items-center gap-1 border-l border-line px-1.5 text-xs">
+            {runner.busy ? (
+              <button onClick={runner.stop} title="Stop the program" className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-danger hover:border-danger"><Icon name="stop" className="size-3.5" />Stop</button>
+            ) : (
+              <button onClick={() => void runFile()} disabled={!canRun} title={canRun ? `Run ${active!.split("/").pop()} (${keyOf("run") ?? ""})` : "Open a file with code to run it"} className="flex h-7 items-center gap-1.5 rounded-md bg-nv px-2.5 font-medium text-on-nv hover:bg-nv-hover disabled:opacity-40"><Icon name="play" className="size-3.5" />Run</button>
             )}
-            <button onClick={() => setLayout({ preview: !previewOpen })} aria-pressed={previewOpen} title="Open Preview to the Side" className={`grid w-9 shrink-0 place-items-center ${previewOpen ? "text-nv-text" : "text-muted hover:text-fg"}`}><Icon name="eye" className="size-4" /></button>
+            <button onClick={() => void goLive()} aria-pressed={isLive} title={isLive ? "Stop showing the page" : "Show the page and refresh it as you work"} className={`flex h-7 items-center gap-1.5 rounded-md px-2 ${isLive ? "text-nv-text" : "text-muted hover:text-fg"}`}><Icon name="live" className="size-4" />{isLive ? "Live" : "Go Live"}</button>
+            <button onClick={() => setLayout({ preview: !previewOpen })} aria-pressed={previewOpen} aria-label="Preview beside the editor" title="Preview beside the editor" className={`grid size-7 place-items-center rounded-md ${previewOpen ? "text-nv-text" : "text-muted hover:text-fg"}`}><Icon name="eye" className="size-4" /></button>
+          </div>
           </div>
           {activeTab && (
             <div className="relative flex h-6 shrink-0 items-center gap-1 px-3 text-xs text-muted">
@@ -1535,6 +1654,7 @@ export default function Ide(p: IdeProps) {
                     {firstTab?.loading && <Overlay>Opening…</Overlay>}
                     {review && <AiReview review={review} onAccept={acceptReview} onDiscard={() => { reviewCtrl.current?.abort(); setReview(null); }} onStop={() => reviewCtrl.current?.abort()} />}
                     {peek && <Peek key={peek.seq} request={peek} read={readForSearch} onOpen={(x) => { setPeek(null); jump(x.path, x.line, x.col); }} onClose={() => { setPeek(null); view?.focus(); }} />}
+                    <LiveWriter live={p.live} busy={p.agentBusy} pending={p.pending} read={readForSearch} onOpen={openWritten} onDecide={p.onDecide} onDirect={p.onDirect} />
                     {!firstTab && <Welcome title={title} onOpen={() => { void loadFiles(); setPalette(""); }} onPalette={() => setPalette(">")} />}
                   </div>
                   {groups.splits.map((sp, sIdx) => {
@@ -1596,7 +1716,7 @@ export default function Ide(p: IdeProps) {
             {hasPreview && !fit.previewBelow && <Splitter onDrag={(d) => setLayout({ previewW: clamp(fit.preview - d, PREVIEW_MIN, 1600) })} />}
             {hasPreview && (
               <div style={fit.previewBelow ? undefined : { width: fit.preview }} className={`flex min-h-0 min-w-0 flex-col ${fit.previewBelow ? "flex-1 border-t border-line" : "shrink-0"}`}>
-                {local ? <LivePreview client={local.client} root={local.root} dev={dev} onShowTerminal={() => setLayout({ panel: true, panelTab: "terminal" })} /> : p.preview}
+                {local ? <LivePreview client={local.client} root={local.root} dev={dev} page={livePage} onShowTerminal={() => setLayout({ panel: true, panelTab: "terminal" })} /> : p.preview?.(nowFiles, livePage?.path && p.ws.files[livePage.path] !== undefined ? livePage.path : "index.html")}
               </div>
             )}
           </div>
@@ -1606,7 +1726,7 @@ export default function Ide(p: IdeProps) {
               <Splitter vertical onDrag={(d) => setLayout({ panelH: clamp(layout.panelH - d, 100, 700) })} />
               <div style={{ height: layout.panelH }} className="flex shrink-0 flex-col border-t border-line">
                 <div className="flex h-8 shrink-0 items-center gap-4 px-3 text-[11px]">
-                  {(local ? (["problems", "terminal", "changes", "activity"] as const) : (["problems", "terminal", "changes"] as const)).map((t) => (
+                  {(local ? (["problems", "output", "terminal", "changes", "activity"] as const) : (["problems", "output", "terminal", "changes"] as const)).map((t) => (
                     <button key={t} onClick={() => setLayout({ panelTab: t })} className={`flex h-full items-center gap-1.5 border-b ${layout.panelTab === t ? "border-nv text-fg" : "border-transparent text-muted hover:text-fg"}`}>
                       <span className="capitalize">{t}</span>
                       {t === "problems" && problems.length > 0 && <span className="rounded-full bg-surface-2 px-1.5">{problems.length}</span>}
@@ -1617,6 +1737,17 @@ export default function Ide(p: IdeProps) {
                   <button onClick={() => setLayout({ panel: false })} aria-label="Close panel" title={`Close Panel (${MOD}J)`} className="text-muted hover:text-fg"><Icon name="x" className="size-4" /></button>
                 </div>
                 <div className="flex min-h-0 flex-1 flex-col">
+                  {layout.panelTab === "output" && (
+                    <OutputPanel
+                      run={runner.run}
+                      onAgain={() => void runFile(runner.run?.path)}
+                      onStop={runner.stop}
+                      onSend={runner.send}
+                      onAgree={runner.agree}
+                      onOpen={jump}
+                      onExplain={p.onAskAi ? (text) => p.onAskAi!(`I ran ${runner.run?.path} and got this. Explain it simply and fix it:\n\n\`\`\`\n${text}\n\`\`\``) : null}
+                    />
+                  )}
                   {layout.panelTab === "terminal" && p.browserTerminal}
                   {layout.panelTab === "changes" && p.changes}
                   {layout.panelTab === "activity" && local && <ActivityLog client={local.client} root={local.root} />}
@@ -1693,7 +1824,7 @@ export default function Ide(p: IdeProps) {
             <span>{indent === "\t" ? "Tab Size: 4" : `Spaces: ${indent.length}`}</span>
             <span>{enc?.encoding === "utf16le" ? "UTF-16 LE" : enc?.encoding === "utf16be" ? "UTF-16 BE" : enc?.encoding === "latin1" ? "ISO 8859-1" : "UTF-8"}{enc?.bom ? " with BOM" : ""}</span>
             <span>{savedText !== null ? detectEol(savedText) : "LF"}</span>
-            <span>{LANGUAGE_LABEL[activeTab.language]}</span>
+            <span>{languageName(activeTab.path, activeTab.language)}</span>
           </>
         )}
         {corrected && <span className="text-nv-text" title="Autocorrect (undo with Ctrl/Cmd+Z)">Corrected {corrected}</span>}

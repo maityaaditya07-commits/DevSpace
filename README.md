@@ -25,10 +25,13 @@ An AI workspace with three modes (Chat, Cowork and Code) that runs NVIDIA, Gemin
 - A coding agent that inspects, edits, runs, tests and fixes code in a loop.
 - You review its changes as diffs. Checkpoints let you rewind its work without losing your own edits.
 - Permission modes: ask, plan or auto.
+- **Run button** for more than 25 languages. JavaScript, TypeScript and Python run in your browser. In a real folder, files run with the tools on your computer. Without them, C, C++, Java, Go, Rust, PHP and others can run on free public services (wandbox.org, play.golang.org, play.rust-lang.org): DevSpace asks before it sends a file there.
+- **Go Live** shows a web page and refreshes it as you work.
+- In the IDE you watch the agent's code appear in the editor as it writes.
 - A full IDE view:
   - **Editing:** tabs, split editors, sticky headings, coloured brackets, line tools, find and replace, a command palette, and keyboard shortcuts you can change.
   - **Navigation:** outline, peek, symbols across the project, implementations, and jumping from problem to problem.
-  - **Languages:** full help for JavaScript and TypeScript (through the local service), and for HTML, CSS and JSON with Emmet, right in the browser. Help for `package.json` and `tsconfig.json` loads their descriptions from schemastore.org.
+  - **Languages:** syntax colours for 140+ languages. Full help for JavaScript and TypeScript (through the local service), and for HTML, CSS and JSON with Emmet, right in the browser. Help for `package.json` and `tsconfig.json` loads their descriptions from schemastore.org.
   - **Files:** an explorer that can open several folders at once and lists recent projects.
   - **Development tools:** a real terminal with search, Git (staging by line, merge, rebase, tags, file history), a Node.js debugger with conditional breakpoints and log points, tasks and tests.
   - **Project files:** reads `.vscode/settings.json`, `tasks.json`, `launch.json` and `.code-workspace` files. Markdown, SVG, images, sound and video have a preview.

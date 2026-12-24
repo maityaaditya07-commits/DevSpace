@@ -45,6 +45,7 @@ export const DEFAULT_BINDINGS: Record<string, string | { mac: string; pc: string
   next: "ctrl+pagedown",
   prev: "ctrl+pageup",
   "ai-suggest": "alt+\\",
+  run: "ctrl+alt+n",
   buildTask: "mod+shift+b",
   filePreview: "mod+shift+v",
   filePreviewSide: "mod+k v",
