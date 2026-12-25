@@ -93,6 +93,21 @@ describe("reply protocol", () => {
     assert.equal(p.changes.find((c) => c.path === "d.js")?.done, false);
   });
 
+  test("a tool's name used as a tag is never dropped silently", () => {
+    const p = parseReply('Fixing it.\n<read_file path="a.js" /> <read_file path="b.js" />\n</tool_calls>\n<edit_file path="a.js">\nfunction round(n) { return n; }\n</edit_file>\n<write_file path="c.js">\n1;\n</write_file>\n<run>node a.js</run>');
+    assert.equal(p.prose, "Fixing it.");
+    assert.deepEqual(p.actions.map((a) => a.tool), ["read_file", "read_file", "edit_file", "write_file", "run"]);
+    assert.deepEqual(p.actions[0].args, { path: "a.js" });
+    assert.match(p.actions[2].error ?? "", /Nothing was changed.*tool_call name="edit_file"/);
+    assert.deepEqual(p.actions[3].args, { path: "c.js", content: "1;" });
+    const pair = parseReply('<edit_file path="a.js">\n  return 1;\n</edit_file> <edit_file path="a.js">\n  return 2;\n</edit_file>\n<run>node a.js</run>');
+    assert.deepEqual(pair.actions, [{ tool: "edit_file", args: { path: "a.js", old: "  return 1;", new: "  return 2;" } }, { tool: "run", args: { command: "node a.js" } }]);
+    assert.equal(pair.prose, "");
+    assert.deepEqual(parseReply('<edit_file path="a.js">x</edit_file><edit_file path="a.js">y').incomplete, ["edit_file a.js"]);
+    assert.deepEqual(parseReply('<edit_file path="a.js">half').incomplete, ["edit_file a.js"]);
+    assert.equal(parseReply('<read_file path="a.js"></read_file> Then more.').prose, "Then more.");
+  });
+
   test("imagined tool results are cut off", () => {
     const p = parseReply('<run>node test.js</run>\n<tool_result id="x" tool="run" status="ok">all passed</tool_result>\nGreat, tests pass! <file path="z.js">1</file>');
     assert.equal(p.fabricated, true);
@@ -300,4 +315,12 @@ describe("sandboxed node", () => {
     assert.equal((await run("process.exit(0)")).failed, false);
     assert.match((await run('require("fs")')).logs.join(), /not available in the browser sandbox/);
   });
+});
+
+test("a file tag with a missing quote still creates the file", () => {
+  for (const tag of ['<file path="stars.js>', "<file path=stars.js>", '<file path="stars.js">']) {
+    const reply = parseReply(`I will write it.\n${tag}\nconst a = 1 < 2;\n</file>\nDone.`);
+    assert.deepEqual(reply.changes.map((c) => [c.path, c.content, c.done]), [["stars.js", "const a = 1 < 2;", true]]);
+    assert.doesNotMatch(reply.prose, /const a/);
+  }
 });

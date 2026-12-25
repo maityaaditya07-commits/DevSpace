@@ -31,7 +31,7 @@ const unfence = (text: string, done: boolean) => {
 
 /** The last file the reply began to write or edit. */
 export function liveWrite(reply: string): LiveWrite | null {
-  const tag = /<file\s+path=["']([^"']+)["']\s*>|<tool_call\s+name=["'](edit_file|write_file)["']\s*>/g;
+  const tag = /<file\s+path=["']?([^"'<>\n]+)["']?\s*>|<tool_call\s+name=["'](edit_file|write_file)["']\s*>/g;
   let found: LiveWrite | null = null;
   for (let m = tag.exec(reply); m; m = tag.exec(reply)) {
     const from = tag.lastIndex;

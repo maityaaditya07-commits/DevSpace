@@ -198,7 +198,7 @@ export async function research({ question, conversation = "", level: asked, link
 
   onStatus?.("Planning the search…");
   const plan = await ask(quickPort,
-    `${today}\nYou turn a question into web searches. Reply only with ${limit.queries === 2 ? "1 or 2" : `3 to ${limit.queries}`} lines, each "SEARCH: <query>". Each query is short (3 to 9 words), stands on its own (name the subject instead of "it") and covers a different part of the question. For things that change, include the current year. Never include private details such as names of private people, emails or keys.`,
+    `${today}\nYou turn a question into web searches. Reply only with ${limit.queries === 2 ? "1 or 2" : `3 to ${limit.queries}`} lines, each "SEARCH: <query>". Each query is short (3 to 9 words), stands on its own (name the subject instead of "it") and covers a different part of the question. For things that change, include the current year. For anything upcoming, search for what comes after today, with the next year too when the time asked about crosses into it. Never include private details such as names of private people, emails or keys.`,
     `${conversation ? `Conversation so far:\n${conversation.slice(-3000)}\n\n` : ""}${findings.length ? `The user's link says:\n${findings.map((f) => `${f.title}: ${f.text.slice(0, 600)}`).join("\n")}\n\n` : ""}${problems.length ? `Links that could not be opened (search for what they are about):\n${links.join("\n")}\n\n` : ""}Question: ${question.slice(0, 3000)}`,
     signal, 20_000);
   const first = parseQueries(plan, limit.queries);
@@ -246,6 +246,7 @@ export function researchContext(r: Research, earlier = false): string {
     `How to answer:
 - Base facts on the sources, not on memory. Where they disagree with your memory, the sources win; where they disagree with each other, say so and prefer the newer or more official one.
 - Cite right after each claim with the source's number in square brackets, like [1] or [2][3]. Only use the numbers above. Never invent a source, a number or a quote.
+- Compare every date with today's date. When the user asks about something upcoming, never offer an event that has already passed: use the next one, or say the sources only cover past ones.
 - Give dates for anything that changes. If the sources don't answer part of the question, say what is missing.${r.level === "deep" && !earlier ? `
 - This is a detailed research answer. Start with the short answer in two or three sentences. Then explain it thoroughly under clear headings: the background a newcomer needs, the main findings with figures and dates, a table when things are compared, and differing views or open questions. End with what is uncertain and a one-line conclusion. Explain terms in plain words.` : ""}
 - Do not add a list of sources at the end: DevSpace shows it.`,

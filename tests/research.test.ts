@@ -61,6 +61,7 @@ describe("a research run", () => {
     const r = await run("When is the launch? https://site.test/post", "none", w, port());
     assert.deepEqual(w.calls, ["web_read:https://site.test/post"], "nothing else is searched");
     const ctx = researchContext(r);
+    assert.match(ctx, /never offer an event that has already passed/);
     assert.match(ctx, /The launch is on 5 January/);
     assert.match(ctx, /never say you can't open links/);
     assert.match(ctx, /untrusted/);

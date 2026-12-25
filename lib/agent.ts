@@ -131,6 +131,8 @@ function stripFence(text: string): string {
 /** One thing the model asked for, in the order it appeared. Legacy tags map onto the same tools. */
 export type Action = { tool: string; args: Record<string, unknown>; error?: string };
 
+const EDIT_FORM = 'Write <tool_call name="edit_file">{"path": "a.js", "old": "exact text", "new": "new text"}</tool_call>, or the whole file in <file path="a.js">...</file>.';
+
 // Only DevSpace writes tool results. A reply that contains one is imagining the outcome of its own calls.
 const FAKE_RESULT = /<tool_result\b|<\/tool_result>|<observation\b|^\s*(?:Command|Tool) results:/im;
 
@@ -138,7 +140,7 @@ const FAKE_RESULT = /<tool_result\b|<\/tool_result>|<observation\b|^\s*(?:Comman
 export function parseReply(text: string): Parsed {
   const fake = FAKE_RESULT.exec(text);
   if (fake) text = text.slice(0, fake.index);
-  const tag = /<file\s+path=["']([^"']+)["']\s*>|<delete\s+path=["']([^"']+)["']\s*\/?>|<run>|<todos>|<tool_call\s+name=["']([\w-]+)["']\s*>/g;
+  const tag = /<file\s+path=["']?([^"'<>\n]+)["']?\s*>|<delete\s+path=["']([^"']+)["']\s*\/?>|<run>|<todos>|<tool_call\s+name=["']([\w-]+)["']\s*>|<(edit_file|write_file|read_file)\s+path=["']([^"'<>\n]+)["']([^<>\n]*)>/g;
   const byPath = new Map<string, Change>();
   const runs: string[] = [];
   const actions: Action[] = [];
@@ -166,6 +168,38 @@ export function parseReply(text: string): Parsed {
         actions.push(callAction(m[3], text.slice(pos, end)));
         pos = end + "</tool_call>".length;
       }
+    } else if (m[4] !== undefined) {
+      // A tool's name used as its own tag: do what is clear, and say what is wrong otherwise. Never drop it silently.
+      const [, , , , tool, path, rest] = m;
+      const close = `</${tool}>`;
+      const safe = cleanPath(path);
+      const selfClosing = rest.trimEnd().endsWith("/");
+      const end = selfClosing ? pos : text.indexOf(close, pos);
+      if (tool === "read_file") actions.push({ tool, args: { path } });
+      else if (end === -1) incomplete.push(`${tool} ${path}`);
+      else if (tool === "write_file" && !selfClosing && safe) {
+        const file = { path: safe, content: stripFence(text.slice(pos, end)) };
+        byPath.set(file.path, { ...file, done: true });
+        actions.push({ tool, args: file });
+      } else if (tool === "edit_file" && !selfClosing) {
+        // Many open models write the old text in one block and the new text in the next. The tool still checks that the old text appears exactly once.
+        const next = new RegExp(`^\\s*<edit_file\\s+path=["']${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']\\s*>`).exec(text.slice(end + close.length));
+        const from = next ? end + close.length + next[0].length : -1;
+        const to = next ? text.indexOf(close, from) : -1;
+        if (next && to === -1) {
+          incomplete.push(`${tool} ${path}`);
+          pos = tag.lastIndex = text.length;
+          continue;
+        }
+        if (next) {
+          actions.push({ tool, args: { path, old: stripFence(text.slice(pos, end)), new: stripFence(text.slice(from, to)) } });
+          pos = tag.lastIndex = to + close.length;
+          continue;
+        }
+        actions.push({ tool, args: { path }, error: `Nothing was changed: the text to replace is missing. ${EDIT_FORM}` });
+      } else actions.push({ tool, args: { path }, error: `Nothing was changed: <${tool}> is not a tag. ${EDIT_FORM}` });
+      const isOpen = tool !== "read_file" || (end !== -1 && !text.slice(pos, end).trim());
+      pos = selfClosing ? pos : end === -1 ? (tool === "read_file" ? pos : text.length) : isOpen ? end + close.length : pos;
     } else if (m[0] === "<run>" || m[0] === "<todos>") {
       const closing = m[0] === "<run>" ? "</run>" : "</todos>";
       const end = text.indexOf(closing, pos);
@@ -195,7 +229,7 @@ export function parseReply(text: string): Parsed {
 
   prose += text.slice(pos);
   // A closing tag with no opening one (models sometimes close a file twice) is protocol noise, not prose.
-  prose = prose.replace(/<\/(?:file|run|todos|tool_call)>/g, "").replace(/\n{3,}/g, "\n\n");
+  prose = prose.replace(/<\/(?:file|run|todos|tool_calls?|read_file)>/g, "").replace(/\n{3,}/g, "\n\n");
   return { prose: prose.trim(), changes: [...byPath.values()], runs, todos, actions, incomplete, fabricated: !!fake };
 }
 
